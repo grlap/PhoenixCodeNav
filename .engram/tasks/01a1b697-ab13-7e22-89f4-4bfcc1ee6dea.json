@@ -1,0 +1,40 @@
+{
+  "id": "01a1b697-ab13-7e22-89f4-4bfcc1ee6dea",
+  "external_ref": null,
+  "title": "Linux: credited declared WatcherTests on TermAl 30ddf016 / Engram fc749042 (connected project)",
+  "outcome": "Linux: credited declared WatcherTests on TermAl 30ddf016 / Engram fc749042 (connected project)",
+  "acceptance": [
+    "Linux: credited declared WatcherTests on TermAl 30ddf016 / Engram fc749042 (connected project) is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null,
+  "activity": {
+    "dl560": {
+      "c3481bebb6b54cb68b5cd379b2f221df": {
+        "activity_id": "c3481bebb6b54cb68b5cd379b2f221df",
+        "task_id": "01a1b697-ab13-7e22-89f4-4bfcc1ee6dea",
+        "origin_machine": "dl560",
+        "actor": {
+          "actor_id": "greg",
+          "actor_kind": "agent"
+        },
+        "state": "started",
+        "state_revision": 1,
+        "event_id": "c3481bebb6b54cb68b5cd379b2f221df"
+      }
+    }
+  }
+}

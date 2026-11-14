@@ -1,0 +1,52 @@
+{
+  "id": "01a1b695-894f-73f3-834c-f7e6285dbb43",
+  "external_ref": null,
+  "title": "Linux: credited declared WatcherTests on TermAl 30ddf016 / Engram fc749042",
+  "outcome": "Linux: credited declared WatcherTests on TermAl 30ddf016 / Engram fc749042",
+  "acceptance": [
+    "Linux: credited declared WatcherTests on TermAl 30ddf016 / Engram fc749042 is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null,
+  "activity": {
+    "dl560": {
+      "157ed3f92b35453ab6570b59f29e514e": {
+        "activity_id": "157ed3f92b35453ab6570b59f29e514e",
+        "task_id": "01a1b695-894f-73f3-834c-f7e6285dbb43",
+        "origin_machine": "dl560",
+        "actor": {
+          "actor_id": "greg",
+          "actor_kind": "agent"
+        },
+        "state": "started",
+        "state_revision": 1,
+        "event_id": "157ed3f92b35453ab6570b59f29e514e"
+      },
+      "faf6661de4f145148acc1bc530721978": {
+        "activity_id": "faf6661de4f145148acc1bc530721978",
+        "task_id": "01a1b695-894f-73f3-834c-f7e6285dbb43",
+        "origin_machine": "dl560",
+        "actor": {
+          "actor_id": "dev/codex",
+          "actor_kind": "agent"
+        },
+        "state": "started",
+        "state_revision": 1,
+        "event_id": "faf6661de4f145148acc1bc530721978"
+      }
+    }
+  }
+}
