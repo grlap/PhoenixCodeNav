@@ -2,11 +2,11 @@
   "id": "01a1db2d-5f66-7271-acd6-947dac5b7332",
   "external_ref": null,
   "title": "Exchange Phoenix task planning with DL560 through the authorized engram-data branch",
-  "outcome": "Publish a privacy-reviewed Phoenix planning snapshot on the single authorized public data branch and safely transfer it plus an attributed one-time memory copy to DL560 without overwriting independent work.",
+  "outcome": "Publish a privacy-reviewed Phoenix planning snapshot on the authorized public engram-data branch and safely exchange task planning with DL560 using each nonempty store own pre-merge basis, preserving native execution state and excluding memories and notes from this cycle.",
   "acceptance": [
-    "Obtain read-only DL560 item/memory/task-sync census first; if independent work exists, stop before import/publication and record a non-destructive merge plan requirement.",
-    "If target basis permits exchange, validate and privacy-review the exact export before publishing only the dedicated engram-data branch, with explicit data-only commit/push and counts recorded.",
-    "Complete only a safe dry-run-approved import and exact one-time memory transfer on DL560; report actual counts, provenance and sync limitations."
+    "Obtain the DL560 census and preserve both independent original tasks and native proof; exchange only under a recorded nondestructive merge plan with each host own pre-merge basis.",
+    "Validate and privacy-review exact generated planning exports with notes OFF; publish only data-only engram-data commits and ordinary fast-forward pushes with commit, tree and time recorded under Greg specific sync authority.",
+    "Complete both hosts own-basis dry-run-approved imports without bypassing native-state refusals; report final tip, actual task counts and receipts, and exclusions of memories, notes, live claims, runs, evidence and seals."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
@@ -39,6 +39,18 @@
         "state": "started",
         "state_revision": 1,
         "event_id": "39eea879d27b4729a5e4417d9e41cc6e"
+      },
+      "ff97f7f49b2145569843ae49dd6f9d5e": {
+        "activity_id": "ff97f7f49b2145569843ae49dd6f9d5e",
+        "task_id": "01a1db2d-5f66-7271-acd6-947dac5b7332",
+        "origin_machine": "central",
+        "actor": {
+          "actor_id": "greg/codex",
+          "actor_kind": "agent"
+        },
+        "state": "started",
+        "state_revision": 1,
+        "event_id": "ff97f7f49b2145569843ae49dd6f9d5e"
       }
     }
   }
