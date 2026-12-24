@@ -49,9 +49,10 @@ dotnet publish src/CodeNav.Mcp -c Release --self-contained false -o artifacts/po
 ```
 
 Semantic navigation also needs suitable compiler references and any package DLLs
-used by the project. C# is net472-first: Phoenix looks for reference assemblies in
-Visual Studio/Build Tools, the NuGet cache, or the installed .NET Framework.
-`CODENAV_NET472_REFS` can explicitly select a reference-assembly directory.
+used by the project. C# projects for .NET Framework use the .NET Framework 4.7.2
+reference assemblies from Visual Studio/Build Tools, the NuGet cache, or the installed
+.NET Framework; `CODENAV_NET472_REFS` can explicitly select their directory. Projects
+for newer frameworks use the reference packs of the installed .NET SDKs.
 Missing inputs are reported rather than hidden.
 [Deployment details](docs/design.md#deployment)
 

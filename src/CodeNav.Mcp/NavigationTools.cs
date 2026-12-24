@@ -209,28 +209,9 @@ public sealed partial class NavigationTools
 
     private static object CoverageJson(ClusterCoverage c)
     {
-        var causeGroups = (c.FailedProjectCauses ??
-                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
-            .Where(pair => c.FailedProjects.Contains(pair.Key,
-                StringComparer.OrdinalIgnoreCase))
-            .GroupBy(pair => pair.Value, StringComparer.Ordinal)
-            .OrderBy(group => group.Key, StringComparer.Ordinal)
-            .ToList();
-        var causeSample = causeGroups.Take(8).Select(group =>
-        {
-            List<string> projects = group.Select(pair => pair.Key)
-                .OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToList();
-            return new
-            {
-                cause = group.Key,
-                projectCount = projects.Count,
-                projects = projects.Take(4).Select(CoverageIdentity).ToList(),
-                projectsTruncated = projects.Count > 4 ||
-                                    projects.Any(CoverageIdentityTruncated)
-                    ? true
-                    : (bool?)null,
-            };
-        }).ToList();
+        List<object>? failedCauses = ProjectCausesJson(
+            c.FailedProjectCauses?.Where(pair => c.FailedProjects.Contains(pair.Key,
+                StringComparer.OrdinalIgnoreCase)));
         return new
         {
             loadedProjects = c.LoadedProjects,
@@ -255,9 +236,10 @@ public sealed partial class NavigationTools
                                       c.FailedProjects.Any(CoverageIdentityTruncated)
                 ? true
                 : (bool?)null,
-            failedProjectCauses = causeSample.Count > 0 ? causeSample : null,
-            failedProjectCauseCount = causeGroups.Count > 0 ? causeGroups.Count : (int?)null,
-            failedProjectCausesTruncated = causeGroups.Count > 8 ? true : (bool?)null,
+            failedProjectCauses = failedCauses?.Take(8).ToList(),
+            failedProjectCauseCount = failedCauses?.Count,
+            failedProjectCausesTruncated = failedCauses?.Count > 8 ? true : (bool?)null,
+            unprovenCompilerInputs = ProjectCausesJson(c.UnprovenCompilerInputs),
             unprovenFriendAssemblyProjects = c.UnprovenFriendAssemblyProjects is { Count: > 0 } unproven
                 ? unproven.Take(8).Select(CoverageIdentity).ToList()
                 : null,
@@ -272,7 +254,35 @@ public sealed partial class NavigationTools
             frameworkRefsAvailable = c.FrameworkRefsAvailable,
             resolvedPackageDllCount = c.ResolvedPackageDllCount,
             frameworkRefsSource = c.FrameworkRefsSource,
+            // At most one directory per installed pack and framework, so the list stays short.
+            frameworkRefsSources = c.FrameworkRefsSources,
         };
+    }
+
+    /// <summary>Groups per-project causes for a response. Each cause names up to four projects and
+    /// gives the exact number of them; null means that there is no cause.</summary>
+    private static List<object>? ProjectCausesJson(
+        IEnumerable<KeyValuePair<string, string>>? causes)
+    {
+        List<object> groups = (causes ?? [])
+            .GroupBy(pair => pair.Value, StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal)
+            .Select(object (group) =>
+            {
+                List<string> projects = group.Select(pair => pair.Key)
+                    .OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToList();
+                return new
+                {
+                    cause = group.Key,
+                    projectCount = projects.Count,
+                    projects = projects.Take(4).Select(CoverageIdentity).ToList(),
+                    projectsTruncated = projects.Count > 4 ||
+                                        projects.Any(CoverageIdentityTruncated)
+                        ? true
+                        : (bool?)null,
+                };
+            }).ToList();
+        return groups.Count > 0 ? groups : null;
     }
 
     private static bool IsFSharpScriptPath(string path) =>
@@ -1249,9 +1259,11 @@ public sealed partial class NavigationTools
                 documentationCommentIdTruncated = truncated ? true : (bool?)null,
                 documentationCommentIdBytes = truncated ? Json.Utf8Bytes(id) : (int?)null,
                 reason,
-                detail = coverage.CompilerScanned
+                detail = coverage.AbsenceProven
                 ? "The compiler completed the requested project sweep and found no source declaration with this documentation id."
-                : "The index could not identify a C# compile owner for this documentation id, so absence is not compiler-proven.",
+                : coverage.CompilerScanned
+                    ? "The compiler found no source declaration with this documentation id, but the compiler inputs of an owning project are not proven to match its build, so parameter types in the id can differ. See documentationIdCoverage.unprovenCompilerInputs."
+                    : "The index could not identify a C# compile owner for this documentation id, so absence is not compiler-proven.",
                 retry = truncated
                 ? null
                 : new
@@ -1264,8 +1276,9 @@ public sealed partial class NavigationTools
                         lang = "csharp",
                     },
                 },
-                partial = coverage.CompilerScanned ? (bool?)null : true,
-                partialReason = coverage.CompilerScanned ? null : reason,
+                partial = coverage.AbsenceProven ? (bool?)null : true,
+                partialReason = coverage.AbsenceProven ? null
+                    : coverage.CompilerScanned ? "project_model_unproven" : reason,
                 documentationIdCoverage = DocumentationIdCoverageJson(coverage,
                 skippedProjects, skippedProjectsTruncated),
                 timing = semanticColdStart is null
@@ -1278,7 +1291,7 @@ public sealed partial class NavigationTools
                     semanticColdStart,
                 },
                 meta = Meta.From(_manager.Health(),
-                coverage.CompilerScanned ? "exact" : "indexed",
+                coverage.AbsenceProven ? "exact" : "indexed",
                 coverage.CompilerScanned ? "semantic" : "syntax"),
             });
 
@@ -1305,6 +1318,7 @@ public sealed partial class NavigationTools
                 ? true
                 : (bool?)null,
             compilerScanned = coverage.CompilerScanned,
+            unprovenCompilerInputs = ProjectCausesJson(coverage.UnprovenCompilerInputs),
             nameKeyedOwnerCollisionGroups = coverage.NameKeyedOwnerCollisionGroups > 0
                 ? coverage.NameKeyedOwnerCollisionGroups
                 : (int?)null,

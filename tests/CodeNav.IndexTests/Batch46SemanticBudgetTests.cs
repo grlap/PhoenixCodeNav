@@ -62,7 +62,7 @@ public class Batch46SemanticBudgetTests
                         Name: projectName,
                         Style: "sdk",
                         Guid: null,
-                        TargetFrameworks: "net9.0",
+                        TargetFrameworks: "net10.0",
                         IsTest: false,
                         ProjectRefRelPaths: [],
                         PackageRefs: [],
@@ -645,7 +645,7 @@ public class Batch46SemanticBudgetTests
         string contracts = Path.Combine(root, "Contracts");
         Directory.CreateDirectory(contracts);
         File.WriteAllText(Path.Combine(contracts, "Contracts.csproj"),
-            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>");
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
         File.WriteAllText(Path.Combine(contracts, "IBudgetProbe.cs"),
             "namespace Budget.Contracts; public interface IBudgetProbe { }");
         File.WriteAllText(Path.Combine(contracts, "ProbeApi.cs"),
@@ -657,7 +657,7 @@ public class Batch46SemanticBudgetTests
             string directory = Path.Combine(root, projectName);
             Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, $"{projectName}.csproj"),
-                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>" +
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>" +
                 "<ItemGroup><ProjectReference Include=\"../Contracts/Contracts.csproj\" /></ItemGroup></Project>");
             File.WriteAllText(Path.Combine(directory, $"{projectName}.cs"),
                 $"namespace Budget.Implementers; public sealed class {projectName} : Budget.Contracts.IBudgetProbe " +

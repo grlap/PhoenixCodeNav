@@ -28,7 +28,7 @@ public class Batch34TestGapTests
 
     private static string SdkCsproj => """
         <Project Sdk="Microsoft.NET.Sdk">
-          <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+          <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
         </Project>
         """;
 

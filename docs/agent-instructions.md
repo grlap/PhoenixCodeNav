@@ -83,6 +83,13 @@ ownership, dependencies, or likely tests.
   For F# semantic results, `exact` means the selected context carries only disclosed assumptions
   or immutable-evidence provenance; `indexed` means something was substituted, errored, or removed
   from that context.
+- C# `partialReason: project_model_unproven` means that Phoenix could not prove part of the project
+  model, so a call can bind to another overload or be missing. `coverage.unprovenCompilerInputs`
+  names one cause per project; for `framework_references_unavailable`, install the matching .NET SDK
+  or restore the project, then restart Phoenix. `coverage.unprovenFriendAssemblyProjects` lists
+  projects whose `InternalsVisibleTo` grants are unproven. For projects on the .NET Framework
+  references (`frameworkRefsSource`), global usings that come from an import Phoenix does not read
+  are not reported, so confirm a surprising zero there with a text search.
 - `timing.semanticColdStart` is diagnostic attribution, not an additive total or a cold/cache
   verdict; it never changes the answer. C# keeps its existing phase shape, where
   `metadataReferenceWorkMs` is summed worker activity rather than wall time. F# uses the distinct

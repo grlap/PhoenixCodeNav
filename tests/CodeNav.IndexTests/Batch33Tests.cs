@@ -31,7 +31,7 @@ public class Batch33Tests
             File.WriteAllText(Path.Combine(proj, "P.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                 </Project>
                 """);
             File.WriteAllText(Path.Combine(proj, "Props.cs"),
@@ -91,7 +91,7 @@ public class Batch33Tests
             File.WriteAllText(Path.Combine(proj, "P.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                 </Project>
                 """);
             File.WriteAllText(Path.Combine(proj, "A.cs"), "namespace P { public class Alpha { } }");
@@ -161,7 +161,7 @@ public class Batch33Tests
             File.WriteAllText(Path.Combine(api, "ApiD.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                 </Project>
                 """);
             File.WriteAllText(Path.Combine(api, "IContractD.cs"),
@@ -172,7 +172,7 @@ public class Batch33Tests
             File.WriteAllText(Path.Combine(impl, "ImplD.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                   <ItemGroup><ProjectReference Include="../ApiD/ApiD.csproj" /></ItemGroup>
                 </Project>
                 """);
@@ -186,7 +186,7 @@ public class Batch33Tests
             File.WriteAllText(Path.Combine(plugin, "PluginD.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                 </Project>
                 """);
             File.WriteAllText(Path.Combine(plugin, "Host.cs"),
@@ -231,14 +231,14 @@ public class Batch33Tests
             string api = Path.Combine(root, "Api");
             Directory.CreateDirectory(api);
             File.WriteAllText(Path.Combine(api, "Api.csproj"),
-                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>");
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
             File.WriteAllText(Path.Combine(api, "IContract.cs"),
                 "namespace Contracts { public interface IContract { void Go(); } }");
 
             string impl = Path.Combine(root, "Impl");
             Directory.CreateDirectory(impl);
             File.WriteAllText(Path.Combine(impl, "Impl.csproj"),
-                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>" +
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>" +
                 "<ItemGroup><ProjectReference Include=\"../Api/Api.csproj\" /></ItemGroup></Project>");
             File.WriteAllText(Path.Combine(impl, "Handler.cs"),
                 "namespace Impl { public sealed class Handler : Contracts.IContract { public void Go() { } } }");
@@ -250,7 +250,7 @@ public class Batch33Tests
                 string dir = Path.Combine(root, name);
                 Directory.CreateDirectory(dir);
                 File.WriteAllText(Path.Combine(dir, $"{name}.csproj"),
-                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>");
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
                 File.WriteAllText(Path.Combine(dir, "One.cs"),
                     $"namespace {name} {{ public class One {{ public string Value = \"Contracts.IContract\"; }} }}");
                 File.WriteAllText(Path.Combine(dir, "Two.cs"),
@@ -261,7 +261,7 @@ public class Batch33Tests
             string hub = Path.Combine(root, "WarmHub");
             Directory.CreateDirectory(hub);
             File.WriteAllText(Path.Combine(hub, "WarmHub.csproj"),
-                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>" +
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>" +
                 $"<ItemGroup>{string.Join("", warmReferences)}</ItemGroup></Project>");
             File.WriteAllText(Path.Combine(hub, "Hub.cs"),
                 "namespace WarmHub { public sealed class Hub { } }");
@@ -272,7 +272,7 @@ public class Batch33Tests
                 string tail = Path.Combine(root, name);
                 Directory.CreateDirectory(tail);
                 File.WriteAllText(Path.Combine(tail, $"{name}.csproj"),
-                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>");
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
                 File.WriteAllText(Path.Combine(tail, "Tail.cs"),
                     $"namespace {name} {{ public class Tail {{ public string Value = \"Contracts.IContract\"; }} }}");
             }
@@ -316,7 +316,7 @@ public class Batch33Tests
             string api = Path.Combine(root, "Api");
             Directory.CreateDirectory(api);
             File.WriteAllText(Path.Combine(api, "Api.csproj"),
-                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>");
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
             File.WriteAllText(Path.Combine(api, "IContract.cs"),
                 "namespace Contracts { public interface IContract { void Go(); } }");
 
@@ -327,7 +327,7 @@ public class Batch33Tests
                 Directory.CreateDirectory(directory);
                 string assemblyName = $"Plugin{i:00}_" + new string('界', 2_000);
                 File.WriteAllText(Path.Combine(directory, $"{directoryName}.csproj"),
-                    $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework><AssemblyName>{assemblyName}</AssemblyName></PropertyGroup></Project>");
+                    $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><AssemblyName>{assemblyName}</AssemblyName></PropertyGroup></Project>");
                 File.WriteAllText(Path.Combine(directory, "Host.cs"),
                     $"namespace P{i:00} {{ public sealed class Host {{ public string Wire = \"Contracts.IContract\"; }} }}");
             }

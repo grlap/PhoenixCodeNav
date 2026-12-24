@@ -102,6 +102,10 @@ public sealed partial class SemanticWorkspace
         bool HasDirectoryBuildAuthority,
         bool HasDirectoryBuildTargetsAuthority,
         DirectoryPackagesSemanticAuthority DirectoryPackagesAuthority,
+        // Every C# row under this name: one compilation represents them all.
+        IReadOnlyList<ProjectRow> NamedRows,
+        CSharpDirectoryBuildDocument? DirectoryBuildProps,
+        CSharpDirectoryBuildDocument? DirectoryBuildTargets,
         string? PublishedWorkspaceRoot,
         long ProjectFileSize,
         long PackagesFileSize);
@@ -140,6 +144,8 @@ public sealed partial class SemanticWorkspace
         public required PreparedSource[] Sources { get; init; }
         public required IReadOnlyList<PreparedMetadataCandidate> MetadataCandidates { get; init; }
         public required ProjectResources? Resources { get; init; }
+        public required CSharpCompilerProfile? CompilerProfile { get; init; }
+        public required IReadOnlyList<MetadataReference> FrameworkReferences { get; init; }
         public required bool UnprovenFriendAssemblyAuthority { get; init; }
         public required int ResolvedPackageDllCount { get; init; }
         public required long ParseTicks { get; init; }
@@ -160,6 +166,8 @@ public sealed partial class SemanticWorkspace
                 Sources = [],
                 MetadataCandidates = [],
                 Resources = null,
+                CompilerProfile = null,
+                FrameworkReferences = [],
                 UnprovenFriendAssemblyAuthority = false,
                 ResolvedPackageDllCount = 0,
                 ParseTicks = 0,
@@ -215,18 +223,24 @@ public sealed partial class SemanticWorkspace
                         filePath: source.FullPath));
                 }
 
-                if (Parsed.InternalsVisibleTo is { Count: > 0 } friendAssemblies)
+                // Generated inputs have no file path: they shape the compilation but are never a
+                // place in the workspace that a result could point to.
+                void AddGenerated(string generatedName, string generated)
                 {
-                    string generated = InternalsVisibleToSource(friendAssemblies);
                     SourceText text = SourceText.From(generated);
                     retained = SaturatingAdd(retained,
                         SaturatingAdd((long)text.Length * sizeof(char), PerDocumentOverheadBytes));
-                    const string generatedName = "__PhoenixCodeNav.InternalsVisibleTo.g.cs";
                     documents.Add(DocumentInfo.Create(
                         StableDocumentId(Identity.ProjectId, $"generated:{generatedName}"),
                         name: generatedName,
                         loader: TextLoader.From(TextAndVersion.Create(text, VersionStamp.Create()))));
                 }
+                if (Parsed.InternalsVisibleTo is { Count: > 0 } friendAssemblies)
+                    AddGenerated("__PhoenixCodeNav.InternalsVisibleTo.g.cs",
+                        InternalsVisibleToSource(friendAssemblies));
+                // Global usings alone must not make a project without readable sources look loaded.
+                if (documents.Count > 0 && CompilerProfile?.GlobalUsingsSource is { } globalUsings)
+                    AddGenerated("__PhoenixCodeNav.GlobalUsings.g.cs", globalUsings);
 
                 Resources.ResizeProjectReservation(retained);
                 Documents = documents;
@@ -909,6 +923,19 @@ public sealed partial class SemanticWorkspace
                 var failureCauses = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 Dictionary<string, List<(string Path, long Size)>> filesByProject =
                     queries.ProjectFilesWithSizes(toLoad, cancellationToken);
+                Dictionary<string, string?> directoryBuildContent = toLoad
+                    .Select(name => plannedAuthorities.GetValueOrDefault(name))
+                    .SelectMany(authority => new[] { authority?.PropsPath, authority?.TargetsPath })
+                    .Where(path => path is not null)
+                    .Cast<string>()
+                    .Distinct(StringComparer.Ordinal)
+                    .ToDictionary(path => path, path => queries.ContentByPathBounded(path,
+                            (int)IndexBuilder.MaxStructuralFileBytes, cancellationToken),
+                        StringComparer.Ordinal);
+                using InputReservation directoryBuildLease = _coldStartRuntime.Accounting.Reserve(
+                    directoryBuildContent.Values
+                        .Select(content => (content?.Length ?? 0) * (long)sizeof(char))
+                        .Aggregate(0L, SaturatingAdd));
                 var plans = new List<PlannedProject>();
                 foreach (string name in toLoad)
                 {
@@ -932,12 +959,21 @@ public sealed partial class SemanticWorkspace
                         plannedAuthorities.GetValueOrDefault(name) ?? new(false, "");
                     DirectoryPackagesSemanticAuthority packageAuthority =
                         plannedPackageAuthorities.GetValueOrDefault(name) ?? new(false, "");
+                    CSharpDirectoryBuildDocument? DirectoryBuildDocument(string? path,
+                        bool applies, string role) => path is not null
+                        ? new(path, directoryBuildContent[path])
+                        : applies ? new(role, Content: null) : null;
                     plans.Add(new PlannedProject(
                         name, row, id, ModelIdentity(name), fingerprint,
                         filesByProject.GetValueOrDefault(name) ?? [],
                         authority.HasPotentialAuthority,
                         authority.HasPotentialTargetsAuthority,
                         packageAuthority,
+                        rows.Where(candidate => candidate.Language == "cs").ToList(),
+                        DirectoryBuildDocument(authority.PropsPath,
+                            authority.HasPotentialPropsAuthority, "Directory.Build.props"),
+                        DirectoryBuildDocument(authority.TargetsPath,
+                            authority.HasPotentialTargetsAuthority, "Directory.Build.targets"),
                         plannedMetadata.WorkspaceRoot,
                         0,
                         0));
@@ -960,10 +996,6 @@ public sealed partial class SemanticWorkspace
                         PackagesFileSize = packagesFileSize,
                     };
                 }
-                IReadOnlyList<MetadataReference> frameworkReferences =
-                    ReferenceAssemblyLocator.Net472References(out string? referenceDirectory);
-                if (referenceDirectory is null)
-                    _log("WARNING: no .NET Framework reference assemblies found — semantic fidelity degraded.");
                 planTicks += System.Diagnostics.Stopwatch.GetTimestamp() - planStarted;
                 activePlanStarted = 0;
 
@@ -1142,7 +1174,7 @@ public sealed partial class SemanticWorkspace
                                 }
 
                                 var metadataReferences = new List<MetadataReference>(
-                                    frameworkReferences);
+                                    project.FrameworkReferences);
                                 foreach (PreparedMetadataCandidate candidate in
                                          project.MetadataCandidates)
                                 {
@@ -1164,7 +1196,7 @@ public sealed partial class SemanticWorkspace
                                         project.Identity.ProjectPath.Replace('/',
                                             Path.DirectorySeparatorChar)),
                                     compilationOptions: CompilationOptions,
-                                    parseOptions: ParseOptions,
+                                    parseOptions: project.CompilerProfile?.ParseOptions,
                                     documents: project.Documents,
                                     projectReferences: projectReferences,
                                     metadataReferences: metadataReferences);
@@ -1174,6 +1206,7 @@ public sealed partial class SemanticWorkspace
                                     Id = project.Identity.ProjectId,
                                     Fingerprint = project.Identity.Fingerprint,
                                     ModelIdentity = project.Identity.ModelIdentity,
+                                    CompilerProfile = project.CompilerProfile,
                                     UnprovenFriendAssemblyAuthority =
                                         project.UnprovenFriendAssemblyAuthority,
                                     ResolvedPackageDllCount = project.ResolvedPackageDllCount,
@@ -1296,12 +1329,32 @@ public sealed partial class SemanticWorkspace
                                 .OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToList();
                             failed = failed.Distinct(StringComparer.OrdinalIgnoreCase)
                                 .OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToList();
+                            string[] frameworkDirectories = requested
+                                .Select(name => _loaded.GetValueOrDefault(name)?.CompilerProfile)
+                                .Where(profile => profile is not null)
+                                // Report .NET Framework first: it is the set that a mixed cluster
+                                // reported before other frameworks were supported.
+                                .OrderBy(profile => profile!.FrameworkRank)
+                                .SelectMany(profile => profile!.FrameworkDirectories)
+                                .Distinct(StringComparer.OrdinalIgnoreCase)
+                                .ToArray();
+                            bool frameworkRefsAvailable = requested.All(name =>
+                                _loaded.GetValueOrDefault(name)?.CompilerProfile is null or
+                                { FrameworkReferences.Count: > 0 });
+                            if (frameworkDirectories.Length == 0)
+                            {
+                                ReferenceAssemblyLocator.Net472References(out string? probed);
+                                frameworkRefsAvailable = probed is not null;
+                                if (probed is not null) frameworkDirectories = [probed];
+                            }
+                            if (!frameworkRefsAvailable)
+                                _log("WARNING: framework reference assemblies are missing — semantic fidelity degraded.");
                             var coverage = new ClusterCoverage(
                                 LoadedProjects: requested.Count(name => _loaded.ContainsKey(name)),
                                 RequestedProjects: requested.Count,
                                 SkippedProjects: orderedSkipped,
                                 FailedProjects: failed,
-                                FrameworkRefsAvailable: referenceDirectory is not null,
+                                FrameworkRefsAvailable: frameworkRefsAvailable,
                                 SolutionProjects: _workspace.CurrentSolution.ProjectIds.Count,
                                 UnprovenFriendAssemblyProjects: requested
                                     .Where(name => _loaded.TryGetValue(name,
@@ -1316,7 +1369,12 @@ public sealed partial class SemanticWorkspace
                                     _loaded.TryGetValue(name, out LoadedProject? project)
                                         ? project.ResolvedPackageDllCount
                                         : 0),
-                                FrameworkRefsSource: referenceDirectory);
+                                FrameworkRefsSource: frameworkDirectories.FirstOrDefault(),
+                                FrameworkRefsSources: frameworkDirectories.Length > 1
+                                    ? frameworkDirectories
+                                    : null,
+                                UnprovenCompilerInputs: UnprovenCompilerInputs(requested,
+                                    cancellationToken));
                             loadedResult = coverage.LoadedProjects;
                             failedResult = coverage.FailedProjects.Count;
                             SemanticSolutionLease lease = CreateSolutionLease(coverage, requested);
@@ -1372,6 +1430,79 @@ public sealed partial class SemanticWorkspace
                 }
             }
         }
+    }
+
+    /// <summary>Requested projects whose compilation is not proven to match the real build, with one
+    /// cause each. Own inputs come first; a project that is sound by itself can still depend on
+    /// one that its framework cannot consume, or on one whose types are not proven.</summary>
+    private Dictionary<string, string>? UnprovenCompilerInputs(
+        IReadOnlyCollection<string> requested, CancellationToken cancellationToken)
+    {
+        // This runs on every load while the workspace is locked, so each step visits a project once.
+        var reached = new Dictionary<string, LoadedProject>(StringComparer.OrdinalIgnoreCase);
+        var consumers = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var pending = new Stack<string>(requested);
+        while (pending.TryPop(out string? name))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_loaded.TryGetValue(name, out LoadedProject? project) ||
+                !reached.TryAdd(name, project)) continue;
+            foreach (string dependency in project.PhysicalReferenceNames)
+            {
+                if (!consumers.TryGetValue(dependency, out List<string>? known))
+                    consumers[dependency] = known = [];
+                known.Add(name);
+                pending.Push(dependency);
+            }
+        }
+
+        HashSet<string> WithTheirConsumers(IEnumerable<string> projects)
+        {
+            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var next = new Stack<string>(projects);
+            while (next.TryPop(out string? name))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!found.Add(name)) continue;
+                foreach (string consumer in consumers.GetValueOrDefault(name) ?? [])
+                    next.Push(consumer);
+            }
+            return found;
+        }
+
+        var ownCauses = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach ((string name, LoadedProject project) in reached)
+        {
+            if (project.CompilerProfile is not { } profile) continue;
+            if (profile.UnprovenCause is { } cause)
+                ownCauses[name] = cause;
+            else if (project.PhysicalReferenceNames.Any(dependency =>
+                         _loaded.GetValueOrDefault(dependency)?.CompilerProfile?.FrameworkRank >
+                         profile.FrameworkRank))
+                ownCauses[name] = CSharpCompilerInputCauses.DependencyTargetFrameworkIncompatible;
+        }
+        // FrameworkReference items flow to the projects that reference their owner.
+        foreach (var owners in reached
+                     .SelectMany(pair => (pair.Value.CompilerProfile?.SharedFrameworks ?? [])
+                         .Select(shared => (Shared: shared, Owner: pair.Key)))
+                     .GroupBy(item => item.Shared, item => item.Owner))
+        {
+            foreach (string name in WithTheirConsumers(owners))
+            {
+                if (reached[name].CompilerProfile is { Framework: not null } profile &&
+                    !profile.SharedFrameworks.Any(own => own.Includes(owners.Key)))
+                    ownCauses.TryAdd(name, CSharpCompilerInputCauses.FrameworkReferenceUnresolved);
+            }
+        }
+        if (ownCauses.Count == 0) return null;
+
+        HashSet<string> unproven = WithTheirConsumers(ownCauses.Keys);
+        var causes = requested.Where(unproven.Contains)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(name => name, name => ownCauses.GetValueOrDefault(name,
+                CSharpCompilerInputCauses.DependencyInputsUnproven),
+                StringComparer.OrdinalIgnoreCase);
+        return causes.Count > 0 ? causes : null;
     }
 
     private SemanticSolutionLease CreateSolutionLease(ClusterCoverage coverage,
@@ -1458,6 +1589,7 @@ public sealed partial class SemanticWorkspace
 
                 long parseStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 ParsedProject parsed;
+                CSharpCompilerProfile profile;
                 IReadOnlyList<string> resolvedPackageDlls;
                 long projectByteCount;
                 long packagesByteCount;
@@ -1502,24 +1634,41 @@ public sealed partial class SemanticWorkspace
                         PackageRefs = packageReferences
                             .Select(reference => (reference.Id, reference.Version)).ToList(),
                     };
+                    profile = CSharpCompilerProfile.Select(plan.Row, plan.NamedRows,
+                        innerBuildFramework =>
+                        CSharpCompilerInputEvaluator.Evaluate(projectBytes, plan.Row.Path,
+                            plan.PublishedWorkspaceRoot, plan.DirectoryBuildProps,
+                            plan.DirectoryBuildTargets, innerBuildFramework, cancellationToken));
                     var packageDlls = new List<string>();
                     foreach (CSharpPackageReferenceSnapshot reference in
                              packageReferences)
                     {
                         bool exactVersionDirectoryExists = false;
-                        string? dll = reference.CentrallyManaged
-                            ? ReferenceAssemblyLocator.ResolvePackageDllExact(
-                                reference.Id, reference.Version,
-                                out exactVersionDirectoryExists)
-                            : ReferenceAssemblyLocator.ResolvePackageDll(
-                                reference.Id, reference.Version);
+                        IReadOnlyList<string> dlls;
+                        if (profile.Framework is { } framework)
+                        {
+                            dlls = ReferenceAssemblyLocator.ResolvePackageCompileAssets(
+                                reference.Id, reference.Version, framework,
+                                requireExactVersion: reference.CentrallyManaged,
+                                out exactVersionDirectoryExists);
+                        }
+                        else
+                        {
+                            string? dll = reference.CentrallyManaged
+                                ? ReferenceAssemblyLocator.ResolvePackageDllExact(
+                                    reference.Id, reference.Version,
+                                    out exactVersionDirectoryExists)
+                                : ReferenceAssemblyLocator.ResolvePackageDll(
+                                    reference.Id, reference.Version);
+                            dlls = dll is null ? [] : [dll];
+                        }
                         if (reference.CentrallyManaged && !exactVersionDirectoryExists)
                         {
                             return PreparedProject.Failed(plan,
                                 "csharp_semantic_central_package_asset_unavailable",
                                 projectQueueTicks);
                         }
-                        if (dll is not null) packageDlls.Add(dll);
+                        packageDlls.AddRange(dlls);
                     }
                     resolvedPackageDlls = packageDlls;
                 }
@@ -1532,7 +1681,8 @@ public sealed partial class SemanticWorkspace
                 long descriptorRetainedBytes = SaturatingAdd(projectByteCount * 2,
                     packagesByteCount * 2);
                 long estimate = EstimateProjectBytes(plan, parsed, projectByteCount,
-                    packagesByteCount, sourceBounds, resolvedPackageDlls);
+                    packagesByteCount, sourceBounds, resolvedPackageDlls,
+                    profile.GlobalUsingsSource);
                 InputReservation reservation = _coldStartRuntime.Accounting.Reserve(estimate);
 
                 var metadataLeases = new List<MetadataReferenceLease>();
@@ -1605,10 +1755,23 @@ public sealed partial class SemanticWorkspace
                     var candidates = new List<PreparedMetadataCandidate>();
                     var leasesByPath = new Dictionary<string, MetadataReferenceLease>(
                         WorkspacePaths.FileSystemPathComparer);
+                    var supersededFrameworkAssemblies = new HashSet<string>(
+                        StringComparer.OrdinalIgnoreCase);
 
                     bool AddCandidate(string? assemblyName, string fullPath)
                     {
                         string key = Path.GetFullPath(fullPath);
+                        // The build keeps one copy of an assembly that both the framework and a
+                        // package supply: the higher version. Two copies would make every type in
+                        // them ambiguous.
+                        if (profile.FrameworkSet is { } frameworkSet &&
+                            ReferenceAssemblyLocator.TryReadAssemblyIdentity(key,
+                                out string identity, out Version version) &&
+                            frameworkSet.VersionOf(identity) is { } frameworkVersion)
+                        {
+                            if (version <= frameworkVersion) return false;
+                            supersededFrameworkAssemblies.Add(identity);
+                        }
                         if (!leasesByPath.TryGetValue(key, out MetadataReferenceLease? lease))
                         {
                             lease = _coldStartRuntime.AcquireMetadata(key, reservation);
@@ -1651,6 +1814,13 @@ public sealed partial class SemanticWorkspace
                         Parsed = parsed,
                         Sources = sources,
                         MetadataCandidates = candidates,
+                        CompilerProfile = profile,
+                        FrameworkReferences = supersededFrameworkAssemblies.Count == 0
+                            ? profile.FrameworkReferences
+                            : profile.FrameworkSet!.Assemblies
+                                .Where(assembly =>
+                                    !supersededFrameworkAssemblies.Contains(assembly.Name))
+                                .Select(assembly => assembly.Reference).ToArray(),
                         Resources = resources,
                         UnprovenFriendAssemblyAuthority = unproven,
                         ResolvedPackageDllCount = admittedPackageDlls.Count,
@@ -1696,7 +1866,7 @@ public sealed partial class SemanticWorkspace
 
     private long EstimateProjectBytes(PlannedProject plan, ParsedProject parsed,
         long projectBytes, long packagesBytes, IReadOnlyList<long> sourceBounds,
-        IReadOnlyList<string> resolvedPackageDlls)
+        IReadOnlyList<string> resolvedPackageDlls, string? globalUsings)
     {
         long estimate = SaturatingAdd(PreparedProjectOverheadBytes,
             SaturatingAdd(projectBytes * 2, packagesBytes * 2));
@@ -1720,6 +1890,9 @@ public sealed partial class SemanticWorkspace
             estimate = SaturatingAdd(estimate,
                 SaturatingAdd((long)generated.Length * sizeof(char), PerDocumentOverheadBytes));
         }
+        if (globalUsings is not null)
+            estimate = SaturatingAdd(estimate, SaturatingAdd(
+                (long)globalUsings.Length * sizeof(char), PerDocumentOverheadBytes));
         return Math.Max(PreparedProjectOverheadBytes, estimate);
     }
 

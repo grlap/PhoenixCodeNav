@@ -2,12 +2,14 @@ using Microsoft.CodeAnalysis;
 using System.Diagnostics;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace CodeNav.Core.Semantic;
 
 /// <summary>
-/// Owns: locating .NET Framework reference assemblies for semantic compilation and
-/// resolving NuGet package assemblies from hint paths or the global package cache.
+/// Owns: locating the reference assemblies of .NET Framework and of the .NET reference packs for
+/// semantic compilation, and resolving NuGet package assemblies from the global package cache.
 /// Does not own: project/cluster loading (SemanticWorkspace).
 /// </summary>
 public static class ReferenceAssemblyLocator
@@ -24,6 +26,14 @@ public static class ReferenceAssemblyLocator
     private static string? _net472Dir;
     private static readonly Dictionary<string, (IReadOnlyList<string> Paths, string? Directory)>
         FrameworkPathCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<(string Directory, string? Profile),
+        IReadOnlyList<FrameworkAssembly>> ReferencePackCache = new();
+    private static readonly Dictionary<string, FrameworkReferenceSet> FrameworkSetCache =
+        new(StringComparer.Ordinal);
+
+    internal const string NetCoreAppPack = "Microsoft.NETCore.App.Ref";
+    internal const string AspNetCorePack = "Microsoft.AspNetCore.App.Ref";
+    internal const string WindowsDesktopPack = "Microsoft.WindowsDesktop.App.Ref";
 
     /// <summary>Framework reference assemblies for net472 (+ facades). Cached process-wide.</summary>
     public static IReadOnlyList<MetadataReference> Net472References(out string? sourceDir)
@@ -132,18 +142,8 @@ public static class ReferenceAssemblyLocator
     private static string? ResolvePackageDll(string packageId, string version,
         bool requireExactVersion, out bool exactVersionDirectoryExists)
     {
-        exactVersionDirectoryExists = false;
-        string root = Path.Combine(GlobalPackagesRoot(), packageId.ToLowerInvariant());
-        if (!Directory.Exists(root)) return null;
-
-        string exactVersionDir = Path.Combine(root, version);
-        exactVersionDirectoryExists = Directory.Exists(exactVersionDir);
-        string? versionDir = exactVersionDirectoryExists
-            ? exactVersionDir
-            : requireExactVersion
-                ? null
-                : Directory.EnumerateDirectories(root)
-                    .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+        string? versionDir = PackageVersionDirectory(packageId, version, requireExactVersion,
+            out exactVersionDirectoryExists);
         if (versionDir is null) return null;
 
         string lib = Path.Combine(versionDir, "lib");
@@ -157,6 +157,167 @@ public static class ReferenceAssemblyLocator
             if (dll is not null) return dll;
         }
         return null;
+    }
+
+    private static string? PackageVersionDirectory(string packageId, string version,
+        bool requireExactVersion, out bool exactVersionDirectoryExists)
+    {
+        exactVersionDirectoryExists = false;
+        string root = Path.Combine(GlobalPackagesRoot(), packageId.ToLowerInvariant());
+        if (!Directory.Exists(root)) return null;
+
+        string exactVersionDir = Path.Combine(root, version);
+        exactVersionDirectoryExists = Directory.Exists(exactVersionDir);
+        return exactVersionDirectoryExists
+            ? exactVersionDir
+            : requireExactVersion
+                ? null
+                : Directory.EnumerateDirectories(root)
+                    .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+    }
+
+    /// <summary>Compile assets that a .NET Core or .NET Standard 2.1 project receives from a package:
+    /// every assembly in the nearest compatible ref folder, or in the nearest lib folder when the
+    /// package has no compatible ref folder. .NET Framework folders count only when neither has
+    /// anything else. An empty folder is a deliberate answer: the framework supplies those
+    /// types.</summary>
+    internal static IReadOnlyList<string> ResolvePackageCompileAssets(string packageId,
+        string version, CSharpFramework framework, bool requireExactVersion,
+        out bool exactVersionDirectoryExists)
+    {
+        string? versionDir = PackageVersionDirectory(packageId, version, requireExactVersion,
+            out exactVersionDirectoryExists);
+        if (versionDir is null) return [];
+        string? nearest = new[] { "ref", "lib" }
+            .Select(assetKind => Path.Combine(versionDir, assetKind))
+            .Where(Directory.Exists)
+            .Select(assetRoot => Directory.EnumerateDirectories(assetRoot)
+                .Select(path => (Path: path,
+                    Rank: framework.PackageFolderRank(Path.GetFileName(path))))
+                .Where(folder => folder.Rank is not null)
+                .OrderByDescending(folder => folder.Rank)
+                .ThenBy(folder => folder.Path, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault())
+            .Where(folder => folder.Rank is not null)
+            // The sort is stable, so ref stays ahead of lib within each group.
+            .OrderBy(folder => folder.Rank <= CSharpFramework.LegacyFallbackRank)
+            .Select(folder => folder.Path)
+            .FirstOrDefault();
+        return nearest is null
+            ? []
+            : Directory.EnumerateFiles(nearest, "*.dll")
+                .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>Compiler references from the reference pack of one framework, plus the shared
+    /// frameworks the project adds to it. Null means that a required pack is not installed; that
+    /// answer is not cached, because a later restore can download the pack.</summary>
+    internal static FrameworkReferenceSet? FrameworkReferences(CSharpFramework framework,
+        IReadOnlyList<SharedFramework> sharedFrameworks)
+    {
+        string key = string.Join('|', sharedFrameworks
+            .Select(shared => $"{shared.Pack}/{shared.Profile}").Prepend(framework.Moniker));
+        lock (Gate)
+        {
+            if (FrameworkSetCache.TryGetValue(key, out FrameworkReferenceSet? cached))
+                return cached;
+
+            var directories = new List<string>();
+            // Packs repeat some facades at different versions; the build keeps the highest.
+            var assemblies = new Dictionary<string, FrameworkAssembly>(
+                StringComparer.OrdinalIgnoreCase);
+            foreach (SharedFramework shared in sharedFrameworks.Prepend(new(NetCoreAppPack)))
+            {
+                string? directory = framework.IsNetStandard && shared.Pack == NetCoreAppPack
+                    ? ProbeNetStandardReferenceDir(framework.Moniker)
+                    : SharedFrameworkReferenceDir(shared.Pack, framework.Moniker,
+                        includePackageCache: true);
+                if (directory is null ||
+                    ReferencePack(directory, shared.Profile) is not { Count: > 0 } pack)
+                    return null;
+                directories.Add(directory);
+                foreach (FrameworkAssembly assembly in pack)
+                {
+                    if (!assemblies.TryGetValue(assembly.Name, out FrameworkAssembly? present) ||
+                        assembly.Version > present.Version)
+                        assemblies[assembly.Name] = assembly;
+                }
+            }
+            return FrameworkSetCache[key] = new FrameworkReferenceSet(
+                assemblies.Values.OrderBy(assembly => assembly.Name,
+                    StringComparer.OrdinalIgnoreCase).ToList(),
+                directories.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+        }
+    }
+
+    private static IReadOnlyList<FrameworkAssembly> ReferencePack(string directory, string? profile)
+    {
+        if (ReferencePackCache.TryGetValue((directory, profile),
+                out IReadOnlyList<FrameworkAssembly>? cached)) return cached;
+        IReadOnlySet<string>? members = profile is null
+            ? null
+            : ProfileMembers(directory, profile);
+        var assemblies = new List<FrameworkAssembly>();
+        foreach (string path in EnumerateRefDlls(directory))
+        {
+            if ((members is null || members.Contains(Path.GetFileName(path))) &&
+                TryReadAssemblyIdentity(path, out string name, out Version version))
+                assemblies.Add(new(name, version, MetadataReference.CreateFromFile(path)));
+        }
+        if (assemblies.Count > 0) ReferencePackCache[(directory, profile)] = assemblies;
+        return assemblies;
+    }
+
+    /// <summary>File names that the pack's own list assigns to the profile. A file without a profile
+    /// belongs only to the whole pack.</summary>
+    private static IReadOnlySet<string> ProfileMembers(string referenceDirectory, string profile)
+    {
+        // <pack>/<version>/ref/<framework> beside <pack>/<version>/data/FrameworkList.xml
+        string list = Path.Combine(referenceDirectory, "..", "..", "data", "FrameworkList.xml");
+        try
+        {
+            return XDocument.Load(list).Descendants("File")
+                .Where(file => (file.Attribute("Profile")?.Value ?? "").Split(';')
+                    .Contains(profile, StringComparer.OrdinalIgnoreCase))
+                .Select(file => Path.GetFileName(file.Attribute("Path")?.Value ?? ""))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
+        {
+            return new HashSet<string>();
+        }
+    }
+
+    /// <summary>.NET versions that have a base reference pack, lowest first.</summary>
+    internal static IEnumerable<CSharpFramework> InstalledNetCoreFrameworks() =>
+        SharedFrameworkPackRoots(NetCoreAppPack, includePackageCache: true)
+            .SelectMany(Directory.EnumerateDirectories)
+            .Select(path => ParseVersion(Path.GetFileName(path)))
+            .Where(version => version is { Major: >= 5 })
+            .Select(version => CSharpFramework.NetCore(version!.Major, version.Minor))
+            .Distinct()
+            .OrderBy(framework => framework.Version);
+
+    internal static bool TryReadAssemblyIdentity(string path, out string name, out Version version)
+    {
+        name = "";
+        version = new Version(0, 0);
+        try
+        {
+            using var stream = File.OpenRead(path);
+            using var reader = new PEReader(stream);
+            if (!reader.HasMetadata) return false;
+            MetadataReader metadata = reader.GetMetadataReader();
+            if (!metadata.IsAssembly) return false;
+            AssemblyDefinition definition = metadata.GetAssemblyDefinition();
+            name = metadata.GetString(definition.Name);
+            version = definition.Version;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>Exact compiler reference paths for the bounded F# semantic targets supported by
@@ -239,26 +400,30 @@ public static class ReferenceAssemblyLocator
     private static string? ProbeNetCoreReferenceDir(string targetFramework)
     {
         if (targetFramework is not ("net8.0" or "net9.0" or "net10.0")) return null;
-        int major = targetFramework switch
-        {
-            "net8.0" => 8,
-            "net9.0" => 9,
-            _ => 10,
-        };
-        foreach (string root in DotNetRoots())
-        {
-            string pack = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref");
-            if (!Directory.Exists(pack)) continue;
-            foreach (var versionDir in Directory.EnumerateDirectories(pack)
-                         .Select(path => (Path: path, Version: ParseVersion(Path.GetFileName(path))))
-                         .Where(item => item.Version?.Major == major)
-                         .OrderByDescending(item => item.Version))
-            {
-                string candidate = Path.Combine(versionDir.Path, "ref", targetFramework);
-                if (Directory.Exists(candidate)) return candidate;
-            }
-        }
-        return null;
+        return SharedFrameworkReferenceDir(NetCoreAppPack, targetFramework,
+            includePackageCache: false);
+    }
+
+    private static string? SharedFrameworkReferenceDir(string pack, string targetFramework,
+        bool includePackageCache) =>
+        SharedFrameworkPackRoots(pack, includePackageCache)
+            .Select(root => Directory.EnumerateDirectories(root)
+                .Select(path => (Path: path, Version: ParseVersion(Path.GetFileName(path))))
+                .Where(item => item.Version is not null)
+                .OrderByDescending(item => item.Version)
+                .Select(item => Path.Combine(item.Path, "ref", targetFramework))
+                .FirstOrDefault(Directory.Exists))
+            .FirstOrDefault(directory => directory is not null);
+
+    /// <summary>The SDK installs targeting packs beside itself and downloads the ones it lacks into
+    /// the package cache during restore.</summary>
+    private static IEnumerable<string> SharedFrameworkPackRoots(string pack,
+        bool includePackageCache)
+    {
+        IEnumerable<string> roots = DotNetRoots().Select(root => Path.Combine(root, "packs", pack));
+        if (includePackageCache)
+            roots = roots.Append(Path.Combine(GlobalPackagesRoot(), pack.ToLowerInvariant()));
+        return roots.Where(Directory.Exists);
     }
 
     private static string? ProbeNetStandardReferenceDir(string targetFramework)
@@ -383,22 +548,13 @@ public static class ReferenceAssemblyLocator
             _net472Cache = null;
             _net472Dir = null;
             FrameworkPathCache.Clear();
+            ReferencePackCache.Clear();
+            FrameworkSetCache.Clear();
         }
     }
 
-    internal static bool IsManagedAssemblyPath(string path)
-    {
-        try
-        {
-            using var stream = File.OpenRead(path);
-            using var reader = new PEReader(stream);
-            return reader.HasMetadata && reader.GetMetadataReader().IsAssembly;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    internal static bool IsManagedAssemblyPath(string path) =>
+        TryReadAssemblyIdentity(path, out _, out _);
 
     private static IEnumerable<string> DotNetRoots()
     {

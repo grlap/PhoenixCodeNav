@@ -43,7 +43,13 @@ public sealed record DocumentationIdResolutionCoverage(
     int ScannedProjects,
     IReadOnlyList<string> SkippedProjects,
     bool CompilerScanned,
-    int NameKeyedOwnerCollisionGroups = 0);
+    int NameKeyedOwnerCollisionGroups = 0,
+    // Seed owners whose compiler inputs are unproven, with one cause each. A documentation id names
+    // parameter types, so in these projects a missing id does not prove a missing declaration.
+    IReadOnlyDictionary<string, string>? UnprovenCompilerInputs = null)
+{
+    public bool AbsenceProven => CompilerScanned && UnprovenCompilerInputs is not { Count: > 0 };
+}
 
 public sealed record DocumentationIdResolutionResult(
     List<DocumentationIdResolution>? Matches,
@@ -684,6 +690,7 @@ public sealed partial class SemanticService : IDisposable
         int loadedProjects = 0;
         int scannedProjects = 0;
         int nameKeyedOwnerCollisionGroups = 0;
+        Dictionary<string, string>? unprovenCompilerInputs = null;
         var skippedProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         DocumentationIdResolutionCoverage Coverage(bool compilerScanned) => new(
@@ -694,7 +701,8 @@ public sealed partial class SemanticService : IDisposable
             scannedProjects,
             skippedProjects.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList(),
             compilerScanned,
-            nameKeyedOwnerCollisionGroups);
+            nameKeyedOwnerCollisionGroups,
+            unprovenCompilerInputs);
 
         try
         {
@@ -762,6 +770,10 @@ public sealed partial class SemanticService : IDisposable
             loadCompleted = true;
             requestedProjects = lease.RequestedProjectIds.Length;
             loadedProjects = lease.Coverage.LoadedProjects;
+            unprovenCompilerInputs = lease.Coverage.UnprovenCompilerInputs?
+                .Where(pair => owners.Contains(pair.Key, StringComparer.OrdinalIgnoreCase))
+                .ToDictionary(pair => pair.Key, pair => pair.Value,
+                    StringComparer.OrdinalIgnoreCase);
             foreach (string skipped in lease.Coverage.SkippedProjects
                          .Concat(lease.Coverage.FailedProjects))
             {
@@ -882,7 +894,7 @@ public sealed partial class SemanticService : IDisposable
     }
 
     public async Task<(SemanticDeclaration? Result, string? FailReason,
-        bool ProjectModelUnproven, string? PartialReason)> DefinitionAsync(
+        ClusterCoverage? Coverage, string? PartialReason)> DefinitionAsync(
         string path, int line, int? column, string? nameHint, int timeoutMs,
         string? declarationKeyHint = null,
         CancellationToken cancellationToken = default,
@@ -904,14 +916,14 @@ public sealed partial class SemanticService : IDisposable
             {
                 EmitOpTelemetry("definition", "unresolved", "index_snapshot_unavailable",
                     semanticColdStart: coldStartTiming.Publish(swOp.ElapsedMilliseconds)); // epuc.1
-                return (null, "index_snapshot_unavailable", false, null);
+                return (null, "index_snapshot_unavailable", null, null);
             }
             if (expectedIndexSnapshot is not null &&
                 indexSnapshot.Identity != expectedIndexSnapshot)
             {
                 EmitOpTelemetry("definition", "unresolved", "index_snapshot_changed",
                     semanticColdStart: coldStartTiming.Publish(swOp.ElapsedMilliseconds));
-                return (null, "index_snapshot_changed", false, null);
+                return (null, "index_snapshot_changed", null, null);
             }
             var (ownerLease, symbol, owningProject, coverage) = await LoadOwnerAndResolveAsync(
                 path, line, column, nameHint, cts.Token, indexSnapshot.Queries,
@@ -928,12 +940,12 @@ public sealed partial class SemanticService : IDisposable
                 EmitOpTelemetry("definition", "unresolved", reason, ownerBox.Stats,
                     semanticColdStart: coldStartTiming.Publish(
                         loadMs, ownerBox.Stats)); // epuc.1
-                return (null, reason, false, null);
+                return (null, reason, coverage, null);
             }
             // Review r2: materialize BEFORE the emit — a Describe throw after an "exact"
             // record would add a second ("error") record for the same op via the catch.
             var described = Describe(symbol);
-            bool projectModelUnproven = FriendAssemblyAuthorityUnproven(symbol,
+            bool projectModelUnproven = IsProjectModelUnproven(symbol,
                 owningProject is null ? [] : [owningProject], coverage);
             string? partialReason = SemanticCoverageReasons.ResolvedDefinition(coverage,
                 projectModelUnproven);
@@ -941,7 +953,7 @@ public sealed partial class SemanticService : IDisposable
                 partialReason, ownerBox.Stats,
                 clusterLoadMs: loadMs, queryMs: swOp.ElapsedMilliseconds - loadMs,
                 semanticColdStart: coldStartTiming.Publish(loadMs, ownerBox.Stats)); // epuc.1
-            return (described, null, projectModelUnproven, partialReason);
+            return (described, null, coverage, partialReason);
         }
         catch (OperationCanceledException)
         {
@@ -956,7 +968,7 @@ public sealed partial class SemanticService : IDisposable
                 semanticColdStart: coldStartTiming.Publish(
                     loadCompleted ? loadMs : swOp.ElapsedMilliseconds,
                     ownerBox.Stats)); // epuc.1
-            return (null, reason, false, null);
+            return (null, reason, null, null);
         }
         catch (Exception ex)
         {
@@ -969,7 +981,7 @@ public sealed partial class SemanticService : IDisposable
                 semanticColdStart: coldStartTiming.Publish(
                     loadCompleted ? loadMs : swOp.ElapsedMilliseconds,
                     ownerBox.Stats)); // epuc.1 review F3
-            return (null, $"semantic_error:{ex.GetType().Name}", false, null);
+            return (null, $"semantic_error:{ex.GetType().Name}", null, null);
         }
     }
 
@@ -1247,12 +1259,15 @@ public sealed partial class SemanticService : IDisposable
                     if (site.Location.SourceTree is null) continue;
                     queryStages.SourceLocations++;
                     Document doc = site.Document;
+                    // A generated compiler input can name a source type (a static global using) but
+                    // is not a workspace location.
+                    if (doc.FilePath is null) continue;
                     string siteProject = doc.Project.Name;
                     string project = canonicalProjectNames.GetValueOrDefault(
                         siteProject, siteProject);
                     var lineSpan = site.Location.GetLineSpan();
                     int refLine = lineSpan.StartLinePosition.Line + 1;
-                    string relPath = ToRelPath(doc.FilePath ?? doc.Name);
+                    string relPath = ToRelPath(doc.FilePath);
                     if (generatedPaths is not null && generatedPaths.Contains(relPath)) continue;
                     // includeTests filters BEFORE counting (wu1) — same discipline as
                     // includeGenerated/usageKinds, so TotalLocations, KindCounts, and the group
@@ -1430,7 +1445,7 @@ public sealed partial class SemanticService : IDisposable
             // that an unmodeled imported grant leaves only same-assembly sites in the result. Use
             // the projects selected for the consumer scan, including candidates that produced no
             // compiler-bound site, so an incomplete census can never certify itself as exact.
-            bool projectModelUnproven = FriendAssemblyAuthorityUnproven(symbol,
+            bool projectModelUnproven = IsProjectModelUnproven(symbol,
                 potentialAccessingProjects, coverage);
             int outOfGraphCandidateCount = outOfGraph.Count;
             List<string>? outOfGraphSample = outOfGraphCandidateCount > 0
@@ -1640,7 +1655,7 @@ public sealed partial class SemanticService : IDisposable
 
             clusterLoadInProgress = true;
             TestOnlyPhaseHook?.Invoke("beforeScanSetLoad");
-            var (scanLease, symbol, coverage, skipped, _, _) =
+            var (scanLease, symbol, coverage, skipped, _, potentialAccessingProjects) =
                 await LoadScanSetAndResolveAsync(
                 symbolA.Name, owningProject, path, line, column, nameHint, maxProjects,
                 indexSnapshot.Queries, cts.Token, implementerSeeds, arityHint,
@@ -1742,7 +1757,8 @@ public sealed partial class SemanticService : IDisposable
 
             // Review r2: materialize BEFORE the emit — see DefinitionAsync.
             bool projectModelUnproven = FriendAssemblyAuthorityUnproven(symbol,
-                results.Select(result => result.Declaration.Assembly ?? ""), coverage);
+                    results.Select(result => result.Declaration.Assembly ?? ""), coverage) ||
+                CompilerInputsUnproven(symbol, potentialAccessingProjects, coverage);
             var payload = new SemanticImplementations(Describe(symbol), results, coverage, skipped,
                 deadlineExhausted,
                 ClusterLoadMs: clusterLoadMs,

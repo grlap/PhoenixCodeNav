@@ -44,7 +44,7 @@ public static partial class ProjectFileParser
         try
         {
             project = LoadSnapshotXml(projectBytes);
-            central = LoadCSharpCentralPackageXml(directoryPackagesXml);
+            central = LoadSnapshotXml(directoryPackagesXml);
         }
         catch
         {
@@ -292,10 +292,10 @@ public static partial class ProjectFileParser
         return true;
     }
 
-    private static XDocument LoadCSharpCentralPackageXml(string xml)
+    internal static XDocument LoadSnapshotXml(string xml)
     {
         if (xml.Length > MaxSnapshotBytes)
-            throw new InvalidDataException("central package XML exceeds the snapshot limit");
+            throw new InvalidDataException("project XML exceeds the snapshot limit");
         using var input = new StringReader(xml);
         using XmlReader reader = XmlReader.Create(input, new XmlReaderSettings
         {

@@ -85,6 +85,13 @@ A transport-successful response can still contain a structured domain error. Ins
 ## Language boundary
 
 - C# supports compiler-exact semantic navigation when its project model closes.
+- C# `partialReason: project_model_unproven` means that Phoenix could not prove part of the project
+  model, so a call can bind to another overload or be missing. `coverage.unprovenCompilerInputs`
+  names one cause per project; for `framework_references_unavailable`, install the matching .NET SDK
+  or restore the project, then restart Phoenix. `coverage.unprovenFriendAssemblyProjects` lists
+  projects whose `InternalsVisibleTo` grants are unproven. For projects on the .NET Framework
+  references (`frameworkRefsSource`), global usings that come from an import Phoenix does not read
+  are not reported, so confirm a surprising zero there with a text search.
 - F# `.fs` and `.fsi` files support indexed declarations, outlines, position-based
   `symbol_at`, definitions through the selected root's F# `ProjectReference` closure under the
   evaluated MSBuild transitivity and bounded child-TFM policies, and compiler-bound references plus

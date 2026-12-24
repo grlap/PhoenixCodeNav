@@ -69,6 +69,50 @@ public sealed class CSharpCentralPackageManagementTests
         }
     }
 
+    [Fact]
+    public void ModernFrameworkUsesEveryAssemblyOfTheNearestReferenceFolder()
+    {
+        string packagesRoot = Directory.CreateTempSubdirectory("codenav-assets").FullName;
+        string? priorPackagesRoot = Environment.GetEnvironmentVariable("NUGET_PACKAGES");
+        try
+        {
+            foreach (string file in new[]
+                     {
+                         "split/1.0.0/ref/net8.0/A.dll", "split/1.0.0/ref/net8.0/B.dll",
+                         "split/1.0.0/ref/net472/Desktop.dll", "split/1.0.0/lib/net10.0/Runtime.dll",
+                         "platform/1.0.0/ref/net8.0/_._", "platform/1.0.0/lib/net8.0/Runtime.dll",
+                         "plain/1.0.0/lib/netstandard2.0/Plain.dll",
+                         "mixed/1.0.0/ref/net472/Desktop.dll",
+                         "mixed/1.0.0/lib/netstandard2.0/Portable.dll",
+                         "desktop/1.0.0/ref/net45/Reference.dll",
+                         "desktop/1.0.0/lib/net45/Runtime.dll",
+                     })
+            {
+                string path = Path.Combine(packagesRoot, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, "");
+            }
+            Environment.SetEnvironmentVariable("NUGET_PACKAGES", packagesRoot);
+
+            Assert.Equal(["A.dll", "B.dll"], Assets("Split"));
+            Assert.Empty(Assets("Platform")); // The framework itself supplies those types.
+            Assert.Equal(["Plain.dll"], Assets("Plain"));
+            // .NET Framework assets are a fallback for the whole package, not for each folder kind.
+            Assert.Equal(["Portable.dll"], Assets("Mixed"));
+            Assert.Equal(["Reference.dll"], Assets("Desktop"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("NUGET_PACKAGES", priorPackagesRoot);
+            TestWorkspaceCleanup.DeleteWorkspace(packagesRoot);
+        }
+
+        static string[] Assets(string packageId) => ReferenceAssemblyLocator
+            .ResolvePackageCompileAssets(packageId, "1.0.0", CSharpFramework.NetCore(10, 0),
+                requireExactVersion: true, out _)
+            .Select(path => Path.GetFileName(path)).ToArray();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -443,7 +487,9 @@ public sealed class CSharpCentralPackageManagementTests
             Project project = Assert.Single(lease.Solution.Projects);
             Assert.Empty(lease.Coverage.FailedProjects);
             Assert.Equal(1, lease.Coverage.ResolvedPackageDllCount);
-            Assert.Equal(net472SourceDuringRedirect, lease.Coverage.FrameworkRefsSource);
+            string net10Directory = Assert.Single(ReferenceAssemblyLocator.FrameworkReferences(
+                CSharpFramework.NetCore(10, 0), [])!.Directories);
+            Assert.Equal(net10Directory, lease.Coverage.FrameworkRefsSource);
             Assert.Contains(project.MetadataReferences.OfType<PortableExecutableReference>(),
                 reference => WorkspacePaths.FileSystemPathComparer.Equals(
                     reference.FilePath, fixturePath));

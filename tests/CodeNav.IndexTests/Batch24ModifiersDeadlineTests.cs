@@ -31,7 +31,7 @@ public class Batch24ModifiersDeadlineTests
             File.WriteAllText(Path.Combine(proj, "P.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                 </Project>
                 """);
             File.WriteAllText(Path.Combine(proj, "Hierarchy.cs"),
@@ -113,7 +113,7 @@ public class Batch24ModifiersDeadlineTests
             File.WriteAllText(Path.Combine(proj, "P.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                 </Project>
                 """);
             File.WriteAllText(Path.Combine(proj, "A.cs"),

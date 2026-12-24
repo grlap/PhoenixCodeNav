@@ -199,7 +199,7 @@ public class Batch47GenericArityTests
             Directory.CreateDirectory(projectDirectory);
             File.WriteAllText(Path.Combine(projectDirectory, "Arity.csproj"),
                 "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>" +
-                "<TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>");
+                "<TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
             File.WriteAllText(Path.Combine(projectDirectory, "Types.cs"),
                 """
                 namespace Arity;

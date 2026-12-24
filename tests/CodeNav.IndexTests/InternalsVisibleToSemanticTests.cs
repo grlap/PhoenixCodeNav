@@ -487,7 +487,7 @@ public sealed class InternalsVisibleToSemanticTests
             """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net9.0</TargetFramework>
+                <TargetFramework>net10.0</TargetFramework>
                 <AssemblyName>Friend.Consumer</AssemblyName>
               </PropertyGroup>
               <ItemGroup>
@@ -516,7 +516,7 @@ public sealed class InternalsVisibleToSemanticTests
     private static string SdkContractsProject(string extra) => $$"""
         <Project Sdk="Microsoft.NET.Sdk">
           <PropertyGroup>
-            <TargetFramework>net9.0</TargetFramework>
+            <TargetFramework>net10.0</TargetFramework>
             <AssemblyName>Friend.Contracts</AssemblyName>
           </PropertyGroup>
           {{extra}}

@@ -55,7 +55,7 @@ public class Batch58BaseTypeEdgeTests
             File.WriteAllText(Path.Combine(project, "P.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                 </Project>
                 """);
             string definitions = string.Join(Environment.NewLine,
@@ -126,7 +126,7 @@ public class Batch58BaseTypeEdgeTests
             File.WriteAllText(Path.Combine(project, "P.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                 </Project>
                 """);
             File.WriteAllText(Path.Combine(project, "Contracts.cs"),
@@ -179,7 +179,7 @@ public class Batch58BaseTypeEdgeTests
             File.WriteAllText(Path.Combine(project, "P.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                 </Project>
                 """);
             File.WriteAllText(Path.Combine(project, "Collisions.cs"),

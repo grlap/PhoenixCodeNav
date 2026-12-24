@@ -153,7 +153,11 @@ public sealed record SemanticProjectEdge(
 public sealed record DirectoryBuildSemanticAuthority(
     bool HasPotentialAuthority,
     string Identity,
-    bool HasPotentialTargetsAuthority = false);
+    bool HasPotentialTargetsAuthority = false,
+    bool HasPotentialPropsAuthority = false,
+    // The path is null when no file applies, or when several case variants compete for the role.
+    string? PropsPath = null,
+    string? TargetsPath = null);
 
 /// <summary>The nearest indexed central-package authority and the exact indexed content that
 /// produced its model identity. Content is null when the structural snapshot was unavailable;
@@ -2773,7 +2777,10 @@ public sealed partial class IndexQueries : IDisposable
             result[name] = new DirectoryBuildSemanticAuthority(
                 potential,
                 identity,
-                targets.Path is not null || targets.Ambiguous);
+                targets.Path is not null || targets.Ambiguous,
+                props.Path is not null || props.Ambiguous,
+                props.Path,
+                targets.Path);
         }
         return result;
     }

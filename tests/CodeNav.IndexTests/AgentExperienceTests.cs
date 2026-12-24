@@ -336,9 +336,9 @@ public sealed class AgentExperienceTests : IClassFixture<AgentExperienceFixture>
                 INSERT INTO projects(path, dir, name, style, lang, guid, tfms, is_test,
                                      load_status, compile_globs)
                 VALUES ('Case/Widget.csproj', 'Case', 'Case.Widget', 'sdk', 'cs', NULL,
-                        'net9.0', 0, 'loaded', 0),
+                        'net10.0', 0, 'loaded', 0),
                        ('case/widget.csproj', 'case', 'case.widget', 'sdk', 'cs', NULL,
-                        'net9.0', 0, 'loaded', 0)
+                        'net10.0', 0, 'loaded', 0)
                 """;
             insert.ExecuteNonQuery();
         }
@@ -1346,7 +1346,7 @@ public sealed class AgentExperienceFixture : IDisposable
         Project(root, "Core", "Core.csproj",
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework><AssemblyName>Agent.Core</AssemblyName></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework><AssemblyName>Agent.Core</AssemblyName></PropertyGroup>
             </Project>
             """,
             ("Agent.cs",
@@ -1402,7 +1402,7 @@ public sealed class AgentExperienceFixture : IDisposable
             """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net9.0</TargetFramework>
+                <TargetFramework>net10.0</TargetFramework>
                 <AssemblyName>Agent.Paired</AssemblyName>
               </PropertyGroup>
             </Project>
@@ -1412,7 +1412,7 @@ public sealed class AgentExperienceFixture : IDisposable
         Project(root, "Consumer", "Consumer.csproj",
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
               <ItemGroup><ProjectReference Include="../Core/Core.csproj" /></ItemGroup>
             </Project>
             """,
@@ -1423,7 +1423,7 @@ public sealed class AgentExperienceFixture : IDisposable
         const string shared =
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework><AssemblyName>Shared.Identity</AssemblyName></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework><AssemblyName>Shared.Identity</AssemblyName></PropertyGroup>
             </Project>
             """;
         Project(root, "DuplicateA", "Alpha.csproj", shared,
@@ -1433,14 +1433,14 @@ public sealed class AgentExperienceFixture : IDisposable
         Project(root, "Stem", "Project.File.csproj",
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework><AssemblyName>Stem.Winner</AssemblyName></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework><AssemblyName>Stem.Winner</AssemblyName></PropertyGroup>
             </Project>
             """,
             ("Stem.cs", "namespace Stem; public class Winner { }"));
         Project(root, "Metadata", "Other.csproj",
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework><AssemblyName>Project.File</AssemblyName></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework><AssemblyName>Project.File</AssemblyName></PropertyGroup>
             </Project>
             """,
             ("Metadata.cs", "namespace Metadata; public class Other { }"));
@@ -1448,14 +1448,14 @@ public sealed class AgentExperienceFixture : IDisposable
         Project(root, "CollisionCs", "Foo.csproj",
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework><AssemblyName>Collision.Cs</AssemblyName></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework><AssemblyName>Collision.Cs</AssemblyName></PropertyGroup>
             </Project>
             """,
             ("Foo.cs", "namespace Collision; public class CsOnly { }"));
         Project(root, "CollisionFs", "Foo.fsproj",
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework><AssemblyName>Collision.Fs</AssemblyName></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework><AssemblyName>Collision.Fs</AssemblyName></PropertyGroup>
             </Project>
             """,
             ("Foo.fs", "namespace Collision\ntype FsOnly() = class end"));

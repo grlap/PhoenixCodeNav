@@ -38,6 +38,64 @@ Flat `pendingProcessed` and `pendingChanges` counters are not proof of a dead wo
 counts watcher backlog, not the refresh channel. Refresh snapshot events use telemetry IPC, not
 the workspace JSONL semantic-operation stream; absence from JSONL is not failure evidence.
 
+## Compiler inputs of C# projects (v0.12.115)
+
+A C# project is compiled with inputs that match its own build. One compilation exists for each
+assembly name, so a project that builds for several frameworks is answered for one of them:
+
+| What the project files with that assembly name declare | Reference assemblies |
+|---|---|
+| A legacy project file, a .NET Framework or .NET Standard 2.0 (or lower) target, or no target at all | net472 |
+| Only newer targets | The lowest declared target that has an installed reference pack |
+| Only targets without an installed pack, or with a platform Phoenix does not model | The nearest installed pack; the answer is not exact |
+| Only targets that Phoenix cannot resolve or recognize | net472; the answer is not exact |
+
+A declared target is what remains after all property assignments: a target that a later assignment
+replaces or a false condition excludes does not count, and `TargetFrameworks` does not count when
+`TargetFramework` is also set.
+
+Projects on the net472 set keep the latest C# language version, as before. Projects on a newer
+framework use their own `LangVersion`, or the SDK default for that framework. `ImplicitUsings` and
+`Using` items become a generated source file, which never appears as a result location. The Web SDK,
+`FrameworkReference`, `UseWPF` and `UseWindowsForms` add the ASP.NET Core and Windows Desktop
+packs; a project that uses only WPF or only Windows Forms receives only that part of the desktop
+pack. A package assembly that the framework also ships is used only when its version is higher.
+Reference packs come from the installed .NET SDKs, then from the NuGet cache.
+
+Phoenix reads these values from the project file and from the nearest `Directory.Build.props` and
+`Directory.Build.targets`. It does not follow other imports. `$(OS)` has the value of the machine
+that Phoenix runs on. A value that depends on a condition or
+import Phoenix cannot decide is unproven: navigation still answers, with `indexed` confidence and
+`partialReason: project_model_unproven`. An unproven project weakens an answer only when it was
+searched and its code can reach the symbol; it cannot weaken an answer about a private member of
+another project. `coverage.unprovenCompilerInputs` groups the unproven projects by cause:
+
+| Cause | Meaning |
+|---|---|
+| `target_framework_unresolved` | The target framework, or the choice between targets with different reference assemblies, depends on something Phoenix does not evaluate |
+| `target_framework_unsupported` | Phoenix has no reference assemblies for this kind of target, or the project sets its framework or platform with properties other than `TargetFramework` and `TargetFrameworks`, such as `TargetPlatformIdentifier` |
+| `framework_references_unavailable` | The reference pack is not installed; install the SDK or restore the project, then restart Phoenix |
+| `framework_reference_unresolved` | A shared framework reference is unknown or undecided, or a dependency uses one that the project itself does not have |
+| `project_sdk_unsupported` | The project uses an SDK whose defaults Phoenix does not know |
+| `project_import_unevaluated` | An import that Phoenix does not follow can change the inputs |
+| `language_version_unresolved` | `LangVersion` is unknown or undecided |
+| `global_usings_unresolved` | `ImplicitUsings` or `Using` items are undecided |
+| `dependency_target_framework_incompatible` | A dependency is compiled for a newer framework than its consumer |
+| `dependency_inputs_unproven` | The project itself is sound, but it uses types from a loaded project that is not, directly or through other projects |
+
+Some gaps have no cause yet:
+
+- Packages that Phoenix does not resolve, transitive ones included.
+- Preprocessor symbols. Phoenix parses C# without any, so code inside `#if` is read as if no symbol
+  were defined.
+- Dependencies of a searched project that the query did not load.
+- Projects that name a type only through an alias declared in a `Using` item. A search for the type
+  does not consider them.
+- On the net472 set, what an unread import or an unknown SDK could change: it could add usings or
+  replace a target framework that was assigned before the import. Only undecidable declarations in
+  the files that Phoenix reads are reported there. The strict rule would leave no exact answer in a
+  repository that takes its build from an external SDK, such as Roslyn.
+
 ## Async failure boundaries (v0.12.111)
 
 Git HEAD and recovery timer entrypoints contain exceptions, including calls from GitWatcher.
@@ -158,7 +216,7 @@ exact binding confidence. They never claim real-workspace/body completeness or a
 unfinished scanning **within** the approximate model; retries may find more model results.
 Consumer-evaluation counters describe actual projections, not proof of import coverage.
 
-Package lookup reuses C#'s direct global-cache heuristic, disclosed by
+Package lookup reuses the direct global-cache heuristic of C# net472 projects, disclosed by
 `fsharp_semantic_simple_package_heuristic`. It may choose a lexically highest cached version
 rather than semantic-version order, uses a fixed net472-ish framework preference even for modern
 targets, and does not close transitive package dependencies. Missing projects, unsupported-language
@@ -647,7 +705,8 @@ Phoenix does not fall through to installed targeting packs or package caches whe
 missing or unusable, and availability remains false unless valid assemblies with the expected
 `mscorlib`, `System`, and `System.Core` identities are present. C# semantic coverage reports the
 exact selected `frameworkRefsSource` and counts only package DLLs successfully admitted as compiler
-metadata in `resolvedPackageDllCount`.
+metadata in `resolvedPackageDllCount`. When the loaded projects use several frameworks,
+`frameworkRefsSources` lists every selected directory.
 Since v0.12.90, C# framework-reference admission also requires managed assembly
 metadata for every root/facade DLL, matching the F# path. Native targeting-pack helpers
 and standalone managed netmodules are not admitted as assembly references; valid
@@ -1002,10 +1061,10 @@ refresh deletes edges by `file_id` in the same transaction as the replaced symbo
 This is the part designed specifically for net472 enterprise scale.
 
 - **No MSBuild.** `SemanticWorkspace` builds a Roslyn `AdhocWorkspace` by hand from parsed
-  csproj facts: documents from live files, framework reference assemblies (located via a
-  targeting pack, the NuGet reference-assembly package, or the installed .NET Framework —
-  see `ReferenceAssemblyLocator`), hint-path/NuGet package dlls, and in-cluster project
-  references. This avoids `MSBuildWorkspace.OpenSolutionAsync`, which does not scale to a
+  csproj facts: documents from live files, reference assemblies of a framework the project
+  declares (see [Compiler inputs of C# projects](#compiler-inputs-of-c-projects-v012115)),
+  hint-path/NuGet package dlls, and in-cluster project references. The net472 set comes from a
+  targeting pack, the NuGet reference-assembly package, or the installed .NET Framework. This avoids `MSBuildWorkspace.OpenSolutionAsync`, which does not scale to a
   few-thousand-project solution.
 - **Lazy, FTS-scoped clusters.** A reference query loads the declaring project's dependency
   closure plus every matching FTS-candidate dependent project by default (`maxProjects: 0`).
@@ -1241,9 +1300,9 @@ Indexed fallback resolution remains part of the preparation phase for timing and
 it cannot continue invisibly past the caller's deadline. No prepared result becomes visible after
 cancellation, a fingerprint or workspace-generation mismatch, or a failed Roslyn apply.
 
-The process-global net472 reference-assembly set remains a fixed bootstrap cache owned by
-`ReferenceAssemblyLocator`; its constant baseline is outside incremental semantic-input
-accounting. HintPath and package candidates, source inputs, prepared results, residents, and active
+The process-global reference-assembly sets, one for net472 and one for each reference pack in use,
+remain bootstrap caches owned by `ReferenceAssemblyLocator`; their constant baseline is outside
+incremental semantic-input accounting. HintPath and package candidates, source inputs, prepared results, residents, and active
 solution snapshots are accounted and leased by the cold-start runtime.
 
 Failure and honesty policy does not weaken. Unsupported-language projects remain explicit skips;

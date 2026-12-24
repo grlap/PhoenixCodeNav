@@ -59,7 +59,7 @@ public sealed partial class SemanticService
             }
 
             clusterLoadInProgress = true;
-            var (scanLease, symbol, coverage, skipped, _, _) =
+            var (scanLease, symbol, coverage, skipped, _, potentialAccessingProjects) =
                 await LoadScanSetAndResolveAsync(
                 symbolA.Name, owningProject, path, line, column, nameHint, maxProjects,
                 indexSnapshot.Queries, cts.Token, statsBox: scanBox).ConfigureAwait(false);
@@ -96,8 +96,9 @@ public sealed partial class SemanticService
                 results.Add(new SemanticCaller(Describe(info.CallingSymbol), sites));
             }
             bool projectModelUnproven = FriendAssemblyAuthorityUnproven(symbol,
-                results.SelectMany(result => result.CallSites).Select(site => site.Project),
-                coverage);
+                    results.SelectMany(result => result.CallSites).Select(site => site.Project),
+                    coverage) ||
+                CompilerInputsUnproven(symbol, potentialAccessingProjects, coverage);
             bool unsupportedLanguageSkipped = coverage.SkippedProjects.Count > 0;
             bool candidateProjectsSkipped = skipped.Count > 0;
             bool failedLoads = coverage.FailedProjects.Count > 0;
@@ -194,8 +195,10 @@ public sealed partial class SemanticService
                 .Select(kv => new SemanticCallee(Describe(kv.Key), kv.Value.Distinct().Take(8).ToList()))
                 .OrderBy(c => c.Callee.SymbolDisplay, StringComparer.Ordinal)
                 .ToList();
-            bool projectModelUnproven = owningProject is not null && byTarget.Keys.Any(target =>
-                FriendAssemblyAuthorityUnproven(target, [owningProject], coverage));
+            bool projectModelUnproven = owningProject is not null &&
+                (coverage?.UnprovenCompilerInputs?.ContainsKey(owningProject) == true ||
+                 byTarget.Keys.Any(target =>
+                     IsProjectModelUnproven(target, [owningProject], coverage)));
             bool unsupportedLanguageSkipped = coverage is { SkippedProjects.Count: > 0 };
             bool failedLoads = coverage is { FailedProjects.Count: > 0 };
             bool coverageIncomplete = coverage is not null &&
@@ -316,7 +319,7 @@ public sealed partial class SemanticService
             planning.SeedProjects = implementerSeeds.Count;
 
             clusterLoadInProgress = true;
-            var (scanLease, symbol, coverage, skipped, _, _) =
+            var (scanLease, symbol, coverage, skipped, _, potentialAccessingProjects) =
                 await LoadScanSetAndResolveAsync(
                 symbolA.Name, owningProject, path, line, column, nameHint, maxProjects,
                 indexSnapshot.Queries, cts.Token, implementerSeeds, arityHint,
@@ -394,6 +397,7 @@ public sealed partial class SemanticService
             // Review r2: materialize BEFORE the emit — see DefinitionAsync.
             string accessingAssembly = type.ContainingAssembly?.Name ?? owningProject;
             bool projectModelUnproven =
+                CompilerInputsUnproven(type, potentialAccessingProjects, coverage) ||
                 baseSymbols.Cast<ISymbol>().Concat(interfaceSymbols).Any(baseOrInterface =>
                     FriendAssemblyAuthorityUnproven(baseOrInterface, [accessingAssembly], coverage)) ||
                 FriendAssemblyAuthorityUnproven(type,

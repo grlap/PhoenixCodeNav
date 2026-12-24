@@ -28,11 +28,11 @@ public class Batch51TelemetryTests
             Directory.CreateDirectory(library);
             Directory.CreateDirectory(consumer);
             File.WriteAllText(Path.Combine(library, "Library.csproj"),
-                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>");
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
             File.WriteAllText(Path.Combine(library, "Target.cs"),
                 "namespace ColdPhaseFixture { public class Target { } }");
             File.WriteAllText(Path.Combine(consumer, "Consumer.csproj"),
-                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Library/Library.csproj\" /></ItemGroup></Project>");
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Library/Library.csproj\" /></ItemGroup></Project>");
             File.WriteAllText(Path.Combine(consumer, "Use.cs"),
                 "namespace ColdPhaseFixture { public class Use : Target { } }");
 
@@ -354,7 +354,7 @@ public class Batch51TelemetryTests
             File.WriteAllText(Path.Combine(proj, "P.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                 </Project>
                 """);
             File.WriteAllText(Path.Combine(proj, "Core.cs"),

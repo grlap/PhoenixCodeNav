@@ -23,8 +23,13 @@ public sealed record ClusterCoverage(
     // Count of package-DLL metadata references successfully admitted across the requested loaded
     // projects. This is compiler-input evidence, not a count of distinct package IDs.
     int ResolvedPackageDllCount = 0,
-    // Exact framework-reference directory selected for this compilation, when available.
-    string? FrameworkRefsSource = null);
+    // Exact framework-reference directory selected for this compilation, when available. In a
+    // cluster that spans frameworks it is the lowest one and the next list names them all.
+    string? FrameworkRefsSource = null,
+    IReadOnlyList<string>? FrameworkRefsSources = null,
+    // Projects whose framework references, language version or global usings are not proven to
+    // match their real build, with one stable cause each. Bindings in them can be wrong or missing.
+    IReadOnlyDictionary<string, string>? UnprovenCompilerInputs = null);
 
 /// <summary>Stable one-cause classification shared by semantic telemetry and MCP envelopes.
 /// Keeping this in Core prevents each protocol shaper from inventing a different token for the
@@ -104,6 +109,7 @@ public sealed partial class SemanticWorkspace : IDisposable
         public required ProjectId Id { get; init; }
         public required (long Count, long Sum) Fingerprint { get; set; }
         public required string ModelIdentity { get; init; }
+        public required CSharpCompilerProfile? CompilerProfile { get; init; }
         public required bool UnprovenFriendAssemblyAuthority { get; init; }
         public required int ResolvedPackageDllCount { get; init; }
         public long LastUse { get; set; }
@@ -113,7 +119,6 @@ public sealed partial class SemanticWorkspace : IDisposable
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     }
 
-    private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Latest);
     private static readonly CSharpCompilationOptions CompilationOptions =
         new(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, concurrentBuild: true);
 

@@ -344,7 +344,7 @@ public class Batch37Tests
         const string plain =
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
             </Project>
             """;
 
@@ -361,7 +361,7 @@ public class Batch37Tests
         WriteProject(root, "AppBin",
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
               <ItemGroup>
                 <Reference Include="Lib"><HintPath>../Common/Lib.dll</HintPath></Reference>
               </ItemGroup>
@@ -374,7 +374,7 @@ public class Batch37Tests
         WriteProject(root, "PureConsumer",
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
               <ItemGroup>
                 <ProjectReference Include="../Pure/Pure.csproj" />
               </ItemGroup>
@@ -388,7 +388,7 @@ public class Batch37Tests
         const string refsLib =
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
               <ItemGroup>
                 <ProjectReference Include="../Lib/Lib.csproj" />
               </ItemGroup>

@@ -35,7 +35,7 @@ public class Batch57TransitiveImplementationsTests
                 File.WriteAllText(Path.Combine(dir, $"{name}.csproj"),
                     $"""
                     <Project Sdk="Microsoft.NET.Sdk">
-                      <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                      <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                       {refItem}
                     </Project>
                     """);
@@ -151,7 +151,7 @@ public class Batch57TransitiveImplementationsTests
                 File.WriteAllText(Path.Combine(dir, $"{name}.csproj"),
                     $"""
                     <Project Sdk="Microsoft.NET.Sdk">
-                      <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                      <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                       {refItem}
                     </Project>
                     """);
@@ -246,7 +246,7 @@ public class Batch57TransitiveImplementationsTests
             File.WriteAllText(Path.Combine(proj, "P.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                 </Project>
                 """);
             File.WriteAllText(Path.Combine(proj, "Chain.cs"),

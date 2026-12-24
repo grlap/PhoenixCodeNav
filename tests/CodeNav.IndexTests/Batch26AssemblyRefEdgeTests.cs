@@ -79,7 +79,7 @@ public class Batch26AssemblyRefEdgeTests
                     """
                     <Project Sdk="Microsoft.NET.Sdk">
                       <PropertyGroup>
-                        <TargetFramework>net9.0</TargetFramework>
+                        <TargetFramework>net10.0</TargetFramework>
                         <AssemblyName>Utils</AssemblyName>
                       </PropertyGroup>
                       <ItemGroup>
@@ -94,7 +94,7 @@ public class Batch26AssemblyRefEdgeTests
             File.WriteAllText(Path.Combine(consumer, "Consumer.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                   <ItemGroup>
                     <Reference Include="Utils"><HintPath>../Common/Utils.dll</HintPath></Reference>
                   </ItemGroup>
@@ -282,7 +282,7 @@ public class Batch26AssemblyRefEdgeTests
                 File.WriteAllText(Path.Combine(dir, $"{proj}.csproj"),
                     $"""
                     <Project Sdk="Microsoft.NET.Sdk">
-                      <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                      <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                       <ItemGroup>
                         <Reference Include="{other}">
                           <HintPath>../Common/{other}.dll</HintPath>
@@ -351,7 +351,7 @@ public class Batch26AssemblyRefEdgeTests
             """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net9.0</TargetFramework>
+                <TargetFramework>net10.0</TargetFramework>
                 <AssemblyName>ET.Api.Generated</AssemblyName>
               </PropertyGroup>
             </Project>
@@ -368,7 +368,7 @@ public class Batch26AssemblyRefEdgeTests
             """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net9.0</TargetFramework>
+                <TargetFramework>net10.0</TargetFramework>
                 <AssemblyName>ET.Api.Generated</AssemblyName>
                 <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
               </PropertyGroup>
@@ -398,7 +398,7 @@ public class Batch26AssemblyRefEdgeTests
             File.WriteAllText(Path.Combine(dir, $"{proj}.csproj"),
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
                   <ItemGroup>
                     <Reference Include="ET.Api.Generated">
                       <HintPath>../Common/ET.Api.Generated.dll</HintPath>
@@ -424,7 +424,7 @@ public class Batch26AssemblyRefEdgeTests
             """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net9.0</TargetFramework>
+                <TargetFramework>net10.0</TargetFramework>
                 <AssemblyName>SoapA</AssemblyName>
                 <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
               </PropertyGroup>
@@ -446,7 +446,7 @@ public class Batch26AssemblyRefEdgeTests
                 """
                 <Project Sdk="Microsoft.NET.Sdk">
                   <PropertyGroup>
-                    <TargetFramework>net9.0</TargetFramework>
+                    <TargetFramework>net10.0</TargetFramework>
                     <AssemblyName>Dup.Common</AssemblyName>
                   </PropertyGroup>
                 </Project>
@@ -458,7 +458,7 @@ public class Batch26AssemblyRefEdgeTests
         File.WriteAllText(Path.Combine(refsDup, "RefsDup.csproj"),
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
               <ItemGroup>
                 <Reference Include="Dup.Common">
                   <HintPath>../Common/Dup.Common.dll</HintPath>
@@ -475,7 +475,7 @@ public class Batch26AssemblyRefEdgeTests
         File.WriteAllText(Path.Combine(refsNuGet, "RefsNuGet.csproj"),
             """
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
               <ItemGroup>
                 <Reference Include="ET.Api.Generated">
                   <HintPath>../packages/ET.Api.Generated.1.0.0/lib/net45/ET.Api.Generated.dll</HintPath>

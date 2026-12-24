@@ -228,7 +228,7 @@ public sealed partial class NavigationTools
             }
             else if (target is { } t)
             {
-                var (decl, reason, _, semanticPartialReason) = _semantic
+                var (decl, reason, coverage, semanticPartialReason) = _semantic
                     .DefinitionAsync(t.Path, t.Line, t.Column, hint,
                         RemainingDeadlineMilliseconds(deadlineMs, swSem),
                         semanticDeclarationKey, semanticDeadline.Token,
@@ -276,6 +276,9 @@ public sealed partial class NavigationTools
                         body,
                         partial = semanticPartialReason is not null ? true : (bool?)null,
                         partialReason = semanticPartialReason,
+                        coverage = semanticPartialReason is null || coverage is null
+                            ? null
+                            : CoverageJson(coverage),
                         retryRecommended = SemanticRetryRecommended(semanticPartialReason)
                             ? true
                             : (bool?)null,

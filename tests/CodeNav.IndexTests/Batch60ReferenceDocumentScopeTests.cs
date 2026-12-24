@@ -679,7 +679,7 @@ public sealed class Batch60ReferenceDocumentScopeTests
             "</ItemGroup>";
         File.WriteAllText(Path.Combine(directory, $"{name}.csproj"),
             $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>" +
-            $"<TargetFramework>net9.0</TargetFramework></PropertyGroup>{projectReference}" +
+            $"<TargetFramework>net10.0</TargetFramework></PropertyGroup>{projectReference}" +
             "</Project>");
         File.WriteAllText(Path.Combine(directory, $"{name}.cs"), source);
     }
@@ -691,7 +691,7 @@ public sealed class Batch60ReferenceDocumentScopeTests
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, $"{projectName}.csproj"),
             $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>" +
-            $"<TargetFramework>net9.0</TargetFramework><AssemblyName>{projectName}</AssemblyName>" +
+            $"<TargetFramework>net10.0</TargetFramework><AssemblyName>{projectName}</AssemblyName>" +
             $"</PropertyGroup><ItemGroup><ProjectReference Include=\"../{reference}/{reference}.csproj\" />" +
             "</ItemGroup></Project>");
         File.WriteAllText(Path.Combine(directory, "Use.cs"), source);

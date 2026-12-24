@@ -834,13 +834,13 @@ public class SemanticColdStartLoaderTests : IDisposable
                 manager.Health().Error);
             using var semantic = new SemanticService(manager, enableRoslynPersistence: false);
 
-            var (declaration, reason, projectModelUnproven, partialReason) =
+            var (declaration, reason, coverage, partialReason) =
                 await semantic.DefinitionAsync("CSharpOwner/ExactType.cs", 2,
                     "public sealed class ".Length + 1, "ExactType", 30_000);
 
             Assert.NotNull(declaration);
             Assert.Null(reason);
-            Assert.False(projectModelUnproven);
+            Assert.Null(coverage!.UnprovenCompilerInputs);
             Assert.Null(partialReason);
         }
         finally
