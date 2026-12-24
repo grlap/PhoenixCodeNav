@@ -3,19 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PhoenixCodeNav — Give your coding agent a map</title>
-  <meta name="description" content="Local code navigation through MCP or the CLI for large C# and mixed C#/F# workspaces. Find symbols, references, and dependencies with honest confidence labels.">
-  <meta name="theme-color" content="#07090f">
+  <title>PhoenixCodeNav: give your coding agent a map</title>
+  <meta name="description" content="Local code navigation through MCP or the CLI for large C# and mixed C#/F# repositories. Find symbols, references and dependencies, each answer with an honest confidence label.">
+  <meta name="theme-color" content="#050302">
   <meta name="color-scheme" content="dark">
   <meta name="robots" content="noindex,nofollow">
 
   <meta property="og:type" content="website">
-  <meta property="og:title" content="PhoenixCodeNav — Give your coding agent a map">
+  <meta property="og:title" content="PhoenixCodeNav: give your coding agent a map">
   <meta property="og:description" content="Local code navigation for coding agents and terminals. One engine, MCP or CLI, with clear confidence labels.">
   <meta property="og:site_name" content="PhoenixCodeNav">
   <meta name="twitter:card" content="summary">
 
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/syne-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/familjen-grotesk-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
 
   <script type="application/ld+json">
@@ -31,188 +33,73 @@
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
-  <div class="scroll-progress" aria-hidden="true"><span id="scroll-progress-bar"></span></div>
+  <canvas id="stage" aria-hidden="true"></canvas>
+  <div class="marks" id="marks" aria-hidden="true"></div>
 
-  <header class="site-header" id="site-header">
-    <nav class="nav shell" aria-label="Main navigation">
-      <a class="brand" href="#top" aria-label="PhoenixCodeNav home">
-        <svg class="brand__mark" viewBox="0 0 64 64" aria-hidden="true">
-          <circle cx="32" cy="32" r="24"></circle>
-          <path d="M21 46V18h15.5a9.5 9.5 0 0 1 0 19H21"></path>
-          <path class="brand__flare" d="M47 11l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"></path>
-        </svg>
-        <span><b>Phoenix</b>CodeNav</span>
-      </a>
-
-      <div class="nav__links" role="group" aria-label="Page sections">
-        <a href="#capabilities">What it does</a>
-        <a href="#use">MCP + CLI</a>
-        <a href="#trust">Good to know</a>
-      </div>
-
-      <a class="nav__github" href="https://github.com/grlap/PhoenixCodeNav" target="_blank" rel="noopener">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.86c-2.78.6-3.37-1.18-3.37-1.18-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.53 2.35 1.09 2.92.83.09-.65.35-1.09.64-1.34-2.22-.25-4.56-1.11-4.56-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02A9.6 9.6 0 0 1 12 6.84a9.6 9.6 0 0 1 2.5.34c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.93.36.31.68.92.68 1.86v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"></path></svg>
-        <span>GitHub</span>
-        <span aria-hidden="true">↗</span>
-      </a>
-
-      <details class="mobile-menu" id="mobile-menu">
-        <summary><span>Menu</span><i aria-hidden="true"><b></b><b></b></i></summary>
-        <div class="mobile-menu__panel">
-          <a href="#capabilities"><span>01</span><b>What it does</b></a>
-          <a href="#use"><span>02</span><b>MCP + CLI</b></a>
-          <a href="#trust"><span>03</span><b>Good to know</b></a>
-          <a href="https://github.com/grlap/PhoenixCodeNav" target="_blank" rel="noopener"><span>04</span><b>GitHub ↗</b></a>
-        </div>
-      </details>
+  <header class="site-header">
+    <a class="brand" href="#top" aria-label="PhoenixCodeNav, first page"><svg class="brand__mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M3 29.5c5.5-1.2 9.200-4.300 11.500-9A13.200 13.200 0 0 1 24 9.500a13.200 13.200 0 0 1 9.500 11c2.300 4.700 6 7.800 11.500 9-7.500 2.700-14 3.700-21 3.700s-13.500-1-21-3.700Z"/><circle cx="24" cy="23.500" r="7.400"/></svg><span>PhoenixCodeNav</span></a>
+    <nav class="nav" aria-label="Pages">
+      <a href="#find" data-link>Find</a>
+      <a href="#map" data-link>Map</a>
+      <a href="#proof" data-link>Proof</a>
+      <a href="#trust" data-link>Trust</a>
+      <a href="#connect" data-link>Connect</a>
     </nav>
+    <button class="motion" id="motion" type="button">Pause motion</button>
+    <a class="source" href="https://github.com/grlap/PhoenixCodeNav" target="_blank" rel="noopener"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.86c-2.78.6-3.37-1.18-3.37-1.18-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.53 2.35 1.09 2.92.83.09-.65.35-1.09.64-1.34-2.22-.25-4.56-1.11-4.56-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02A9.6 9.6 0 0 1 12 6.84a9.6 9.6 0 0 1 2.5.34c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.93.36.31.68.92.68 1.86v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"></path></svg><span>GitHub</span></a>
   </header>
 
   <main id="main">
-    <section class="hero" id="top">
-      <div class="hero__grid" aria-hidden="true"></div>
-      <div class="hero__nebula hero__nebula--one" aria-hidden="true"></div>
-      <div class="hero__nebula hero__nebula--two" aria-hidden="true"></div>
-
-      <div class="hero__inner shell">
-        <p class="eyebrow hero__eyebrow">Local code navigation for AI agents</p>
-
-        <div class="hero__stage">
-          <div class="hero__copy">
-            <h1>
-              <span class="hero__line"><span>Give your</span></span>
-              <span class="hero__line"><span>coding</span></span>
-              <span class="hero__line hero__line--accent"><span>agent</span></span>
-              <span class="hero__line hero__line--accent"><span>a map.</span></span>
-            </h1>
-          </div>
-
-          <figure class="atlas" id="atlas" data-atlas-state="3">
-            <div class="atlas__scene" id="atlas-scene">
-              <canvas id="atlas-canvas" aria-hidden="true"></canvas>
-              <div class="atlas__void" aria-hidden="true"></div>
-            </div>
-
-            <div class="atlas__controls">
-              <button class="atlas__pause" id="atlas-pause" type="button" aria-pressed="false" title="Pause motion"><span class="pause-icon" aria-hidden="true"></span><span class="atlas__pause-label sr-only">Pause motion</span></button>
-            </div>
-            <figcaption class="sr-only">An illustrative black hole with a large circular dark center, a tight gold ring, and a narrow band of orbiting particles.</figcaption>
-          </figure>
-
-          <div class="hero__details">
-            <p class="hero__lead"><span>Explore large C# and</span> <span>mixed C#/F# repos</span> <span>through MCP or</span> <span>the CLI. Focused</span> <span>answers. Clear</span> <span>confidence labels.</span></p>
-
-            <div class="hero__actions">
-              <a class="button button--primary" href="https://github.com/grlap/PhoenixCodeNav#install-work-machine" target="_blank" rel="noopener"><span>Get started</span><span aria-hidden="true">↗</span></a>
-              <a class="button button--quiet" href="#use"><span>MCP or CLI?</span><span aria-hidden="true">↘</span></a>
-            </div>
-          </div>
-        </div>
-
-        <div class="hero__plain-language">
-          <span>MCP + CLI</span>
-          <p>Connect your agent or call a tool from your terminal. Same executable. Same local engine.</p>
-        </div>
+    <section class="plate" id="top" aria-labelledby="top-title">
+      <div class="copy">
+        <h1 id="top-title">Give your coding agent <span>a map.</span></h1>
+        <p class="lead">PhoenixCodeNav finds definitions, references and dependencies in large C# and mixed C#/F# repositories, over MCP or from your terminal. Every answer says how far it can be trusted.</p>
+        <p class="actions"><a class="button" href="https://github.com/grlap/PhoenixCodeNav#install-work-machine" target="_blank" rel="noopener">Install Phoenix</a><a class="button button--line" href="#find">Follow one name</a></p>
       </div>
-
-      <a class="hero__scroll" href="#capabilities"><span>Explore Phoenix</span><i aria-hidden="true"></i></a>
+      <p class="caption">Phoenix A is one of the heaviest black holes known, at an estimated 100 billion suns. This tool is named after it. <span class="hint">Take hold of it and move it.</span></p>
+      <p class="caption caption--right">This picture is labelled like a Phoenix answer: paths of light <b class="tag tag--exact">exact</b> glowing gas <b class="tag tag--heuristic">heuristic</b></p>
     </section>
 
-    <section class="overview section" id="capabilities">
-      <div class="shell">
-        <div class="landing-heading" data-reveal>
-          <p class="eyebrow">Less searching. More understanding.</p>
-          <h2>Find the next<br><em>useful fact.</em></h2>
+    <section class="plate plate--right" id="find" aria-labelledby="find-title">
+      <div class="copy">
+        <h2 id="find-title"><span>One name,</span> <span>627 lines.</span></h2>
+        <p class="lead">Behind something heavy, one star is seen many times. In a heavy repository, one name is too. This is the name <code>GetCompilationAsync</code> in dotnet/roslyn.</p>
+        <div class="choice" role="group" aria-label="Ways to look for the name">
+          <button type="button" id="ask-text" aria-pressed="true">Search the text</button>
+          <button type="button" id="ask-compiler" aria-pressed="false">Ask the compiler</button>
         </div>
-        <div class="capability-grid">
-          <article data-reveal><span class="capability-number">01 / FIND</span><h3>Where is it defined?</h3><p>Find a symbol and jump to its owning declaration, with the source you need.</p><code>search_symbol · definition</code></article>
-          <article data-reveal><span class="capability-number">02 / FOLLOW</span><h3>What connects to it?</h3><p>Follow C# references, callers, and project dependencies across the repository.</p><code>references · callers · project_graph</code></article>
-          <article data-reveal><span class="capability-number">03 / UNDERSTAND</span><h3>What could this change affect?</h3><p>Gather compact context, dependency impact, and likely test leads before you edit.</p><code>context_pack · impact · related_tests</code></article>
+        <div class="found" id="found" aria-live="polite">
+          <p data-found="text"><code>rg GetCompilationAsync -t cs</code>627 lines in 102 files: calls, tests, comments, and several methods that happen to share the name. The agent has to read them to know which one it wants.</p>
+          <p data-found="compiler" hidden><code>definition(…, line: 123, column: 58)</code>One method, on lines 216 to 233 of <code>RegularCompilationTracker.cs</code>, because the compiler has bound this very call to it. <b class="tag tag--exact">exact</b></p>
         </div>
       </div>
     </section>
 
-    <section class="access section" id="use">
-      <div class="shell">
-        <div class="landing-heading" data-reveal>
-          <p class="eyebrow">Two ways in. One engine.</p>
-          <h2>Your agent.<br><em>Your terminal.</em></h2>
-          <p>Same navigation tools, same JSON answers, one shared workspace daemon.</p>
-        </div>
-        <div class="access-grid">
-          <article class="access-card" data-reveal>
-            <span class="access-tag">MCP</span>
-            <h3>Connect your coding agent.</h3>
-            <p>Attach Phoenix to Claude Code, Codex, or another MCP client. Ask a question; your agent chooses the tools.</p>
-            <blockquote>“Where is IndexManager defined, and who calls it?”</blockquote>
-            <div class="access-links">
-              <a href="https://github.com/grlap/PhoenixCodeNav#attach-to-claude-code" target="_blank" rel="noopener">Claude Code setup ↗</a>
-              <a href="https://github.com/grlap/PhoenixCodeNav#attach-to-codex" target="_blank" rel="noopener">Codex setup ↗</a>
-            </div>
-          </article>
-          <article class="access-card access-card--cli" data-reveal>
-            <span class="access-tag">CLI</span>
-            <h3>Call the tools directly.</h3>
-            <p>Use the same executable from a terminal, script, or shell-only agent. No MCP client configuration required.</p>
-            <div class="code-window">
-              <header><span>PowerShell · Phoenix on PATH</span><button class="copy-button" type="button" data-copy="cli-example"><span>Copy</span><i aria-hidden="true">□</i></button></header>
-              <pre id="cli-example" tabindex="0" role="region" aria-label="CLI symbol search command"><code>PhoenixCodeNav.Mcp.exe search_symbol `
-  --workspace-root . `
-  --query IndexManager --limit 5</code></pre>
-            </div>
-            <div class="access-links"><a href="https://github.com/grlap/PhoenixCodeNav#use-from-the-command-line-cli" target="_blank" rel="noopener">CLI commands and options ↗</a></div>
-          </article>
-        </div>
-        <p class="access-install" data-reveal>One installation for both. <a href="https://github.com/grlap/PhoenixCodeNav#install-work-machine" target="_blank" rel="noopener">Install Phoenix from the README ↗</a></p>
+    <section class="plate" id="map" aria-labelledby="map-title">
+      <div class="copy">
+        <h2 id="map-title">Change <span>one project,</span> <span>206 feel it.</span></h2>
+        <p class="lead">These are the 351 C# and F# projects of dotnet/roslyn. 206 of them depend on the one in the middle, Microsoft.CodeAnalysis, directly or through others. Pick any project to see what it would move.</p>
+        <label class="search" for="project"><span>Find a project</span><input id="project" type="text" list="projects" autocomplete="off" spellcheck="false" placeholder="Microsoft.CodeAnalysis.Workspaces"><datalist id="projects"></datalist></label>
+        <div class="reading" id="reading" aria-live="polite"><p><b>Microsoft.CodeAnalysis</b> 104 projects refer to it, 102 more reach it through them.</p></div>
       </div>
+      <p class="caption">With Phoenix an agent asks for this with <code>impact</code>, <code>project_graph</code> and <code>dependency_path</code>.</p>
     </section>
 
-    <section class="essentials section" id="trust">
-      <div class="shell">
-        <div class="landing-heading" data-reveal>
-          <p class="eyebrow eyebrow--dark">Know what to trust</p>
-          <h2>Useful answers.<br><em>Honest boundaries.</em></h2>
-        </div>
-        <div class="confidence-strip" data-reveal>
-          <div><span class="confidence-badge confidence-badge--exact">Exact</span><p>Compiler-backed evidence in the selected context.</p></div>
-          <div><span class="confidence-badge confidence-badge--indexed">Indexed</span><p>Facts from the index, with freshness and coverage disclosed.</p></div>
-          <div><span class="confidence-badge confidence-badge--heuristic">Heuristic</span><p>A useful lead to verify, not a compiler fact.</p></div>
-        </div>
-        <p class="local-note" data-reveal>Phoenix runs locally and writes its index under <code>.codenav/</code>. It does not edit tracked source files or Git refs. Your attached AI client may send returned context under its own data policy.</p>
-        <div class="faq" data-reveal>
-          <h3>A few useful details</h3>
-          <div class="faq__questions">
-            <details><summary><span>Which languages are supported?</span><i aria-hidden="true">+</i></summary><p>C# is the primary language. Bounded F# support includes search, indexed declarations, outlines, position lookups, definitions through a supported F# project-reference closure, implementations, callers and callees, compiler-bound references across proven workspace dependents, and single-target netstandard2.0/2.1 semantics. F# type hierarchy, semantic navigation through C# project references, compatibility fallback from multi-target children, and netstandard1.x compile inputs remain unsupported. Markdown and SQL support text navigation. Partial coverage is disclosed. <a href="https://github.com/grlap/PhoenixCodeNav#why-not-just-grep" target="_blank" rel="noopener">Read the current language boundaries ↗</a></p></details>
-            <details><summary><span>Can several agents use one repository?</span><i aria-hidden="true">+</i></summary><p>Yes. They share one Phoenix daemon per workspace, including CLI callers: one index writer, one watcher, and shared warm semantic state. If startup cannot succeed, Phoenix reports a typed, actionable cause instead of silently returning empty answers.</p></details>
-            <details><summary><span>Do I need to configure MCP for the CLI?</span><i aria-hidden="true">+</i></summary><p>No. The CLI is included in the same executable. Run <code>tools</code>, <code>help &lt;tool&gt;</code>, or <code>schema &lt;tool&gt;</code> to discover it offline. Tool calls then start or join the workspace daemon and return JSON.</p></details>
-          </div>
+    <section class="plate plate--proof" id="proof" aria-labelledby="proof-title">
+      <div class="copy">
+        <h2 id="proof-title"><span>How var</span> <span>becomes</span> <span>a fact.</span></h2>
+        <div class="steps" role="tablist" aria-label="Five steps of one answer">
+          <button type="button" role="tab" id="step-1" aria-selected="true" aria-controls="evidence-1"><b>1</b><span>The call</span></button>
+          <button type="button" role="tab" id="step-2" aria-selected="false" aria-controls="evidence-2" tabindex="-1"><b>2</b><span>The question</span></button>
+          <button type="button" role="tab" id="step-3" aria-selected="false" aria-controls="evidence-3" tabindex="-1"><b>3</b><span>The chain</span></button>
+          <button type="button" role="tab" id="step-4" aria-selected="false" aria-controls="evidence-4" tabindex="-1"><b>4</b><span>The answer</span></button>
+          <button type="button" role="tab" id="step-5" aria-selected="false" aria-controls="evidence-5" tabindex="-1"><b>5</b><span>The limits</span></button>
         </div>
       </div>
-    </section>
-
-    <details class="technical-guide" id="technical">
-      <summary class="shell"><span><b>Want to look under the hood?</b><small>A worked Roslyn example, operational signals, and the local trust boundary.</small></span><i aria-hidden="true">+</i></summary>
-      <div class="technical-guide__content">
-    <section class="setup section" id="anatomy">
-      <div class="setup__inner shell">
-        <div class="section-label section-label--dark" data-reveal><span>01</span><span>Under the hood</span></div>
-        <div class="setup__head">
-          <p class="eyebrow eyebrow--dark" data-reveal>From syntax to meaning</p>
-          <h2 data-reveal>How an agent turns<br><em>var into a fact.</em></h2>
-          <p data-reveal>Follow a real example from Roslyn: an agent resolves an exact method call, reads bounded live source context, and combines that evidence with the C# rule for <code>await</code>. The result is an explanation of <code>var newCompilation</code> with a traceable reason for every step.</p>
-        </div>
-
-        <ol class="setup-steps">
-          <li class="setup-step" data-reveal>
-            <div class="setup-step__number"><span>01</span><i></i></div>
-            <div class="setup-step__copy">
-              <p class="setup-step__eyebrow">The question in the code</p>
-              <h3><code>var</code> hides the answer from plain text.</h3>
-              <p>The call site says what happens, but not which overload the compiler chose or what <code>newCompilation</code> means. A text search for <code>GetCompilationAsync</code> returns declarations and calls across the repository; the agent still needs the identity attached to this exact token.</p>
-            </div>
-            <div class="code-window">
-              <header><span>Roslyn · real source, shortened</span><button class="copy-button" type="button" data-copy="anatomy-raw"><span>Copy</span><i aria-hidden="true">□</i></button></header>
-              <pre id="anatomy-raw" tabindex="0" role="region" aria-label="Roslyn source example"><code>39 | public RegularCompilationTracker UnderlyingTracker { get; }
+      <div class="evidence">
+        <div class="evidence__sheet" id="evidence-1" role="tabpanel" aria-labelledby="step-1">
+          <p><b>The code says <code>var</code>.</b> Plain text does not tell which overload the compiler chose, or what <code>newCompilation</code> is.</p>
+          <div class="code" data-code="anatomy-raw"><pre id="anatomy-raw" tabindex="0" role="region" aria-label="Roslyn source, shortened"><code>39 | public RegularCompilationTracker UnderlyingTracker { get; }
    |
 123| var newCompilation = await
    |     UnderlyingTracker.GetCompilationAsync(
@@ -220,20 +107,12 @@
    |     .ConfigureAwait(false);
    |
 136| newCompilation = newCompilation.ReplaceSyntaxTree(
-   |     existingSyntaxTree, replacementSyntaxTree);</code></pre>
-            </div>
-          </li>
-
-          <li class="setup-step" data-reveal>
-            <div class="setup-step__number"><span>02</span><i></i></div>
-            <div class="setup-step__copy">
-              <p class="setup-step__eyebrow">Address the token, not the spelling</p>
-              <h3>The agent asks about one call in one snapshot.</h3>
-              <p><code>definition</code> accepts the real workspace-relative path, 1-based line, and 1-based column. The optional name is an additional guard on a line that also declares a local variable. <code>mode: "semantic"</code> forbids a silent indexed guess, while <code>includeBody</code> returns the live declaration and its written return type.</p>
-            </div>
-            <div class="code-window">
-              <header><span>MCP · compiler-semantic definition request</span><button class="copy-button" type="button" data-copy="anatomy-enriched"><span>Copy</span><i aria-hidden="true">□</i></button></header>
-              <pre id="anatomy-enriched" tabindex="0" role="region" aria-label="Semantic definition request"><code>definition(
+   |     existingSyntaxTree, replacementSyntaxTree);</code></pre><button type="button" data-copy="anatomy-raw">Copy</button></div>
+          <p class="under">Roslyn source, shortened. © .NET Foundation and Contributors, MIT License.</p>
+        </div>
+        <div class="evidence__sheet" id="evidence-2" role="tabpanel" aria-labelledby="step-2" hidden>
+          <p><b>The agent asks about one token, not one spelling:</b> a path, a line and a column. <code>mode: "semantic"</code> forbids a silent guess from the index.</p>
+          <div class="code" data-code="anatomy-enriched"><pre id="anatomy-enriched" tabindex="0" role="region" aria-label="Semantic definition request"><code>definition(
     name: "GetCompilationAsync",
     path: "src/Workspaces/Core/Portable/Workspace/Solution/" +
           "SolutionCompilationState.WithFrozenSourceGeneratedDocumentsCompilationTracker.cs",
@@ -242,21 +121,11 @@
     mode: "semantic",
     includeBody: true,
     timeoutMs: 30000
-)</code></pre>
-              <footer><span>Exact position</span><b>Compiler binding for one source token</b></footer>
-            </div>
-          </li>
-
-          <li class="setup-step" data-reveal>
-            <div class="setup-step__number"><span>03</span><i></i></div>
-            <div class="setup-step__copy">
-              <p class="setup-step__eyebrow">The evidence chain</p>
-              <h3>Small facts compose into code understanding.</h3>
-              <p>Compile ownership comes from the index; a bounded live source read supplies the declared receiver type. Roslyn then binds the call to one symbol: <code>RegularCompilationTracker.GetCompilationAsync</code>. Its declaration returns <code>Task&lt;Compilation&gt;</code>; C# <code>await</code> unwraps that task, so the agent can state that <code>newCompilation</code> is a <code>Compilation</code> and explain why.</p>
-            </div>
-            <div class="code-window">
-              <header><span>Agent reasoning · every arrow has evidence</span><button class="copy-button" type="button" data-copy="anatomy-edges"><span>Copy</span><i aria-hidden="true">□</i></button></header>
-              <pre id="anatomy-edges" tabindex="0" role="region" aria-label="Evidence chain"><code>UnderlyingTracker
+)</code></pre><button type="button" data-copy="anatomy-enriched">Copy</button></div>
+        </div>
+        <div class="evidence__sheet" id="evidence-3" role="tabpanel" aria-labelledby="step-3" hidden>
+          <p><b>Compile ownership comes from the index; a bounded live source read supplies the declared receiver type.</b> Roslyn binds the call to one method, and C# <code>await</code> unwraps what it returns.</p>
+          <div class="code" data-code="anatomy-edges"><pre id="anatomy-edges" tabindex="0" role="region" aria-label="Evidence chain"><code>UnderlyingTracker
 └─ declared type → RegularCompilationTracker
    └─ exact call → GetCompilationAsync(...)
       └─ return type → Task&lt;Compilation&gt;
@@ -265,25 +134,11 @@
 
 Follow-on check:
 newCompilation.ReplaceSyntaxTree(...)
-└─ receiver remains → Compilation</code></pre>
-            </div>
-          </li>
-
-          <li class="setup-step" data-reveal>
-            <div class="setup-step__number"><span>04</span><i></i></div>
-            <div class="setup-step__copy">
-              <p class="setup-step__eyebrow">The compiler-backed result</p>
-              <h3>The response carries identity, source, and provenance.</h3>
-              <p>The response identifies the compiler-bound symbol and its declaration, then labels the confidence, navigation layer, and freshness of each source read. This representative envelope shows those production fields together: exact semantic identity and live source are distinct pieces of evidence.</p>
-            </div>
-            <details class="code-disclosure">
-              <summary><span><b>Explore the full response</b><small>Symbol identity · source · confidence · freshness</small></span><i aria-hidden="true">+</i></summary>
-            <div class="code-window">
-              <header><span>definition · representative response</span><button class="copy-button" type="button" data-copy="anatomy-envelope"><span>Copy</span><i aria-hidden="true">□</i></button></header>
-              <!-- Illustrative sample response. The build stamp, index version, and schema number
-                   are examples of the SHAPE, not a pinned release: they do not need bumping when
-                   Phoenix ships. -->
-              <pre id="anatomy-envelope" tabindex="0" role="region" aria-label="Representative definition response"><code>{
+└─ receiver remains → Compilation</code></pre><button type="button" data-copy="anatomy-edges">Copy</button></div>
+        </div>
+        <div class="evidence__sheet" id="evidence-4" role="tabpanel" aria-labelledby="step-4" hidden>
+          <p><b>One method, its source, and where each part comes from.</b> The answer names its confidence, the layer that found it and how fresh it is.</p>
+          <div class="code" data-code="anatomy-envelope"><pre id="anatomy-envelope" tabindex="0" role="region" aria-label="Representative definition response"><code>{
   "name": "GetCompilationAsync",
   "symbol": {
     "display": "Microsoft.CodeAnalysis.SolutionCompilationState.RegularCompilationTracker.GetCompilationAsync(Microsoft.CodeAnalysis.SolutionCompilationState, CancellationToken)",
@@ -321,22 +176,12 @@ newCompilation.ReplaceSyntaxTree(...)
     "indexSchema": "28",
     "indexMode": "daemon"
   }
-}</code></pre>
-              <footer><span>Compiler identity</span><b>Not name matching dressed up as certainty</b></footer>
-            </div>
-            </details>
-          </li>
-
-          <li class="setup-step setup-step--last" data-reveal>
-            <div class="setup-step__number"><span>05</span><i></i></div>
-            <div class="setup-step__copy">
-              <p class="setup-step__eyebrow">The honest boundary</p>
-              <h3>Understanding is a proof trail, not a magic label.</h3>
-              <p>Phoenix does not claim that <code>definition</code> directly performs full expression inference for arbitrary C#. The agent composes a compiler-bound member identity, a separately read live declaration body, receiver context from another bounded live read, and a language rule. If the project cannot be loaded or the token cannot be resolved, the tool returns explicit <code>semantic_unavailable</code> or partial evidence instead of inventing the type.</p>
-            </div>
-            <div class="code-window">
-              <header><span>Agent conclusion · explainable and bounded</span><button class="copy-button" type="button" data-copy="anatomy-workspace"><span>Copy</span><i aria-hidden="true">□</i></button></header>
-              <pre id="anatomy-workspace" tabindex="0" role="region" aria-label="Agent conclusion and evidence"><code>What I can say:
+}</code></pre><button type="button" data-copy="anatomy-envelope">Copy</button></div>
+          <p class="under">A representative response, shortened.</p>
+        </div>
+        <div class="evidence__sheet" id="evidence-5" role="tabpanel" aria-labelledby="step-5" hidden>
+          <p><b>Phoenix does not claim full expression inference for arbitrary C#.</b> If the project cannot be loaded or the token cannot be resolved, it returns <code>semantic_unavailable</code> or partial evidence instead of an invented type.</p>
+          <div class="code" data-code="anatomy-workspace"><pre id="anatomy-workspace" tabindex="0" role="region" aria-label="Agent conclusion and evidence"><code>What I can say:
   newCompilation is Compilation.
 
 Why:
@@ -351,122 +196,96 @@ Evidence:
   indexed ownership
   text · live receiver context
   exact · semantic call binding
-  separately read · live declaration body</code></pre>
-              <footer><span>The useful answer</span><b>A conclusion with receipts</b></footer>
-            </div>
-          </li>
-        </ol>
-
-        <div class="setup__links" data-reveal>
-          <a href="https://github.com/grlap/PhoenixCodeNav/blob/main/docs/design.md" target="_blank" rel="noopener"><span>Read the full architecture</span><span aria-hidden="true">↗</span></a>
-          <a href="https://github.com/grlap/PhoenixCodeNav/blob/main/docs/intro.md" target="_blank" rel="noopener"><span>Why not just grep?</span><span aria-hidden="true">↗</span></a>
+  separately read · live declaration body</code></pre><button type="button" data-copy="anatomy-workspace">Copy</button></div>
         </div>
       </div>
     </section>
 
-    <section class="proof section" id="proof">
-      <div class="proof__grid" aria-hidden="true"></div>
-      <div class="proof__inner shell">
-        <div class="section-label" data-reveal><span>02</span><span>Operational signals</span></div>
-        <div class="proof__head">
-          <div>
-            <p class="eyebrow" data-reveal>Fast feedback without frozen promises</p>
-            <h2 data-reveal>Progress you can see.<br>Confidence you can use.</h2>
+    <section class="plate plate--eclipse" id="trust" aria-labelledby="trust-title">
+      <div class="copy">
+        <h2 id="trust-title" data-front>Every <span>answer has</span> <span>a horizon.</span></h2>
+        <dl class="labels">
+          <div><dt class="tag tag--exact">exact</dt><dd>Compiler-backed evidence in the selected context.</dd></div>
+          <div><dt class="tag tag--indexed">indexed</dt><dd>Facts from the index, with freshness and coverage disclosed.</dd></div>
+          <div><dt class="tag tag--heuristic">heuristic</dt><dd>A useful lead to verify, not a compiler fact.</dd></div>
+        </dl>
+        <p class="lead">What Phoenix cannot see, it says: <code>partial</code>, <code>stale</code>, <code>semantic_unavailable</code>.</p>
+        <details class="more" id="languages">
+          <summary>How far each language goes</summary>
+          <div class="more__sheet">
+            <p>C# is the primary language: definitions, references, implementations, callers, callees and type hierarchy.</p>
+            <p>Bounded F# support includes search, indexed declarations, outlines, position lookups, definitions through a supported F# project-reference closure, implementations, callers and callees, compiler-bound references across proven workspace dependents, and single-target netstandard2.0/2.1 semantics. F# type hierarchy, semantic navigation through C# project references, compatibility fallback from multi-target children, and netstandard1.x compile inputs remain unsupported.</p>
+            <p>Markdown and SQL support text navigation. Partial coverage is disclosed. <a href="https://github.com/grlap/PhoenixCodeNav#why-not-just-grep" target="_blank" rel="noopener">Current language boundaries</a></p>
           </div>
-          <p data-reveal>Repository shape and hardware decide timings. Phoenix reports live progress, freshness, and bounded coverage instead of pretending one benchmark fits every workspace.</p>
-        </div>
+        </details>
+      </div>
+    </section>
 
-        <div class="proof-dashboard">
-          <article class="proof-card proof-card--hero" data-reveal>
-            <span class="proof-card__label">Cold index progress</span>
-            <strong>LIVE</strong>
-            <p>phase · files · throughput</p>
-            <div class="project-field" aria-hidden="true"></div>
-            <small>Measured on your machine, for your repository</small>
-          </article>
-          <article class="proof-card" data-reveal>
-            <span class="proof-card__label">Incremental updates</span>
-            <strong>DELTA</strong>
-            <p>edits, additions, and deletes update the index</p>
-            <div class="meter"><i style="--meter: 78%"></i></div>
-          </article>
-          <article class="proof-card" data-reveal>
-            <span class="proof-card__label">Freshness metadata</span>
-            <strong>HEAD</strong>
-            <p>compare indexed state with the repository commit</p>
-            <div class="pulse-line" aria-hidden="true"><i></i></div>
-          </article>
-          <article class="proof-card" data-reveal>
-            <span class="proof-card__label">Lazy semantics</span>
-            <strong>LAZY</strong>
-            <p>compile only the project clusters an agent needs</p>
-            <div class="orbit-meter" aria-hidden="true"><i></i><b></b></div>
-          </article>
-          <article class="proof-card" data-reveal>
-            <span class="proof-card__label">Response budgets</span>
-            <strong>BOUND</strong>
-            <p>compact, line-addressable context stays focused</p>
-            <div class="blocks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-          </article>
-          <article class="proof-card proof-card--shared" data-reveal>
-            <span class="proof-card__label">Shared daemon</span>
-            <strong>ONE</strong>
-            <p>every agent on a workspace joins one shared runtime — one index writer, one watcher, one warm semantic estate — transparently, with nothing to configure</p>
-            <div class="blocks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-          </article>
-          <article class="proof-card proof-card--wide" data-reveal style="grid-column: 1 / -1;">
-            <span class="proof-card__label">Operations portal</span>
-            <strong>LOCAL</strong>
-            <p>early-access loopback view of observed instances across up to eight configured workspaces, with index health and available live build progress — <a href="https://github.com/grlap/PhoenixCodeNav/blob/main/src/CodeNav.Portal/README.md" target="_blank" rel="noopener">setup guide ↗</a></p>
-            <div class="pulse-line" aria-hidden="true"><i></i></div>
-          </article>
+    <section class="plate" id="connect" aria-labelledby="connect-title">
+      <div class="copy">
+        <h2 id="connect-title"><span>Many agents,</span> <span>one engine.</span></h2>
+        <p class="lead">Every agent and every terminal joins one shared Phoenix daemon per workspace: one index writer, one watcher and one warm semantic state, with nothing to configure. If it cannot start, it reports a typed, actionable cause instead of an empty answer.</p>
+        <div class="ways" role="tablist" aria-label="Ways to connect">
+          <button type="button" role="tab" id="way-claude" aria-selected="true" aria-controls="connect-claude">Claude Code</button>
+          <button type="button" role="tab" id="way-codex" aria-selected="false" aria-controls="connect-codex" tabindex="-1">Codex</button>
+          <button type="button" role="tab" id="way-cli" aria-selected="false" aria-controls="connect-cli" tabindex="-1">Terminal</button>
+        </div>
+        <div id="connect-claude" role="tabpanel" aria-labelledby="way-claude">
+          <div class="code" data-code="claude-example"><pre id="claude-example" tabindex="0" role="region" aria-label="Claude Code configuration"><code>{
+  "mcpServers": {
+    "phoenix": {
+      "command": "C:/tools/phoenix/PhoenixCodeNav.Mcp.exe",
+      "args": ["--workspace-root", "."]
+    }
+  }
+}</code></pre><button type="button" data-copy="claude-example">Copy</button></div>
+          <p class="under"><code>.mcp.json</code> at the root of your repository. <a href="https://github.com/grlap/PhoenixCodeNav#attach-to-claude-code" target="_blank" rel="noopener">Claude Code setup</a></p>
+        </div>
+        <div id="connect-codex" role="tabpanel" aria-labelledby="way-codex" hidden>
+          <div class="code" data-code="codex-example"><pre id="codex-example" tabindex="0" role="region" aria-label="Codex configuration"><code>[mcp_servers.phoenix]
+command = "C:/tools/phoenix/PhoenixCodeNav.Mcp.exe"
+args = ["--workspace-root", "C:/path/to/repo"]</code></pre><button type="button" data-copy="codex-example">Copy</button></div>
+          <p class="under"><code>~/.codex/config.toml</code> on your machine. <a href="https://github.com/grlap/PhoenixCodeNav#attach-to-codex" target="_blank" rel="noopener">Codex setup</a></p>
+        </div>
+        <div id="connect-cli" role="tabpanel" aria-labelledby="way-cli" hidden>
+          <div class="code" data-code="cli-example"><pre id="cli-example" tabindex="0" role="region" aria-label="CLI symbol search command"><code>PhoenixCodeNav.Mcp.exe search_symbol `
+  --workspace-root . `
+  --query YourTypeName --limit 5</code></pre><button type="button" data-copy="cli-example">Copy</button></div>
+          <p class="under">The same executable, no MCP client needed. Answers are JSON. <a href="https://github.com/grlap/PhoenixCodeNav#use-from-the-command-line-cli" target="_blank" rel="noopener">CLI commands and options</a></p>
         </div>
       </div>
     </section>
 
-    <section class="boundary section" id="boundary">
-      <div class="boundary__inner shell">
-        <div class="section-label" data-reveal><span>03</span><span>The trust boundary</span></div>
-        <div class="boundary__content">
-          <div class="boundary__copy">
-            <p class="eyebrow" data-reveal>Local server, honest boundary</p>
-            <h2 data-reveal>A local server.<br>An honest boundary.</h2>
-            <p data-reveal>PhoenixCodeNav runs locally; there is no hosted Phoenix service. Every agent you attach converges on one shared Phoenix daemon per workspace — elected and rejoined automatically, never configured. It reads your C# workspace, serves bounded results to each MCP client, and leaves tracked source files and Git refs unchanged. It does write local indexes under <code>.codenav/</code>.</p>
-            <p class="boundary__detail" data-reveal>Like other Git tooling, repository configuration still matters: Git may invoke configured helpers or fetch missing objects in a partial clone.</p>
-            <p class="boundary__caveat" data-reveal><span>Important:</span> your attached AI client may transmit returned context under its own data policy. Phoenix cannot control that boundary.</p>
-          </div>
-
-          <div class="boundary-map" data-reveal role="img" aria-label="Phoenix reads local source and repository metadata, writes a local index, and serves bounded context to the attached MCP client.">
-            <div class="boundary-map__orbit" aria-hidden="true"><i></i><i></i><i></i></div>
-            <div class="boundary-map__core"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="24"></circle><path d="M21 46V18h15.5a9.5 9.5 0 0 1 0 19H21"></path></svg><span>Phoenix</span><small>shared local daemon</small></div>
-            <div class="boundary-map__item boundary-map__item--source"><i>◇</i><span>Tracked source</span><b>unchanged</b></div>
-            <div class="boundary-map__item boundary-map__item--git"><i>⌁</i><span>Repository metadata</span><b>read for context</b></div>
-            <div class="boundary-map__item boundary-map__item--index"><i>◫</i><span>.codenav/index.db</span><b>local write</b></div>
-            <div class="boundary-map__exit"><span>bounded context</span><i>→</i><b>Your MCP client</b></div>
-          </div>
-        </div>
+    <section class="plate plate--last" id="rise" aria-labelledby="rise-title">
+      <div class="copy">
+        <h2 id="rise-title" data-front><span>It runs</span> <span>where your</span> <span>code lives.</span></h2>
+        <p class="lead">Phoenix runs locally and writes its index under <code>.codenav/</code>. It does not edit tracked source files or Git refs. Your attached AI client may send returned context under its own data policy.</p>
+        <p class="actions"><a class="button" href="https://github.com/grlap/PhoenixCodeNav#install-work-machine" target="_blank" rel="noopener">Install Phoenix</a><a class="button button--line" href="https://github.com/grlap/PhoenixCodeNav" target="_blank" rel="noopener">Read the source</a></p>
       </div>
+      <footer class="footer">
+        <nav aria-label="Documentation">
+          <a href="https://github.com/grlap/PhoenixCodeNav/blob/main/docs/intro.md" target="_blank" rel="noopener">Why not just grep?</a>
+          <a href="https://github.com/grlap/PhoenixCodeNav/blob/main/docs/design.md" target="_blank" rel="noopener">Architecture</a>
+          <a href="https://github.com/grlap/PhoenixCodeNav/blob/main/docs/agent-instructions.md" target="_blank" rel="noopener">Agent instructions</a>
+          <a href="https://github.com/grlap/PhoenixCodeNav/blob/main/src/CodeNav.Portal/README.md" target="_blank" rel="noopener">Operations portal, early access</a>
+        </nav>
+        <p>Apache License 2.0. No relation to Apache Phoenix. © 2026 Greg Lapinski.</p>
+      </footer>
     </section>
-      </div>
-    </details>
   </main>
 
-  <footer class="footer">
-    <div class="footer__inner shell">
-      <a class="brand brand--footer" href="#top" aria-label="PhoenixCodeNav home">
-        <svg class="brand__mark" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="24"></circle><path d="M21 46V18h15.5a9.5 9.5 0 0 1 0 19H21"></path><path class="brand__flare" d="M47 11l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"></path></svg>
-        <span><b>Phoenix</b>CodeNav</span>
-      </a>
-      <p>Local code navigation for C# and mixed C#/F# repositories. Available through MCP and the CLI.</p>
-      <div class="footer__links">
-        <a href="https://github.com/grlap/PhoenixCodeNav" target="_blank" rel="noopener">GitHub ↗</a>
-        <a href="https://github.com/grlap/PhoenixCodeNav/blob/main/docs/intro.md" target="_blank" rel="noopener">Why Phoenix? ↗</a>
-        <a href="https://github.com/grlap/PhoenixCodeNav#install-work-machine" target="_blank" rel="noopener">README ↗</a>
-      </div>
-      <div class="footer__bottom"><span>Named after Phoenix A—made for complex maps. No relation to Apache Phoenix.</span><a href="#top">Back to top ↑</a></div>
-    </div>
-  </footer>
+  <nav class="course" id="course" aria-label="Course">
+    <span class="course__reading" id="course-reading" aria-hidden="true"></span>
+    <a href="#top" data-link aria-label="Page 1: The map"><i></i><span>The map</span></a>
+    <a href="#find" data-link aria-label="Page 2: One name"><i></i><span>One name</span></a>
+    <a href="#map" data-link aria-label="Page 3: The repository"><i></i><span>The repository</span></a>
+    <a href="#proof" data-link aria-label="Page 4: The proof"><i></i><span>The proof</span></a>
+    <a href="#trust" data-link aria-label="Page 5: The horizon"><i></i><span>The horizon</span></a>
+    <a href="#connect" data-link aria-label="Page 6: The engine"><i></i><span>The engine</span></a>
+    <a href="#rise" data-link aria-label="Page 7: Phoenix"><i></i><span>Phoenix</span></a>
+  </nav>
+  <p class="visually-hidden" id="status" aria-live="polite"></p>
 
-  <script src="script.js" defer></script>
+  <script src="script.js" type="module"></script>
 </body>
 </html>

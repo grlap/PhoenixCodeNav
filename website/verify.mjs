@@ -327,7 +327,7 @@ function pathStaysInside(parent, candidate, pathApi = { relative, isAbsolute, se
 }
 
 function documentedAssetReferences(source) {
-  return [...source.matchAll(/`((?:styles\.css)|(?:script\.js))`/gi)]
+  return [...source.matchAll(/`([\w-]+\.(?:css|js))`/gi)]
     .map((match) => match[1])
     .sort();
 }
@@ -359,55 +359,13 @@ function reducedMotionBlocks(source) {
   return blocks;
 }
 
-function selectorTargetsId(selector, id) {
-  let quote = "";
-  let bracketDepth = 0;
-  let escaped = false;
-  for (let index = 0; index < selector.length; index += 1) {
-    const character = selector[index];
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (character === "\\") {
-      escaped = true;
-      continue;
-    }
-    if (quote) {
-      if (character === quote) quote = "";
-      continue;
-    }
-    if (character === "\"" || character === "'") {
-      quote = character;
-      continue;
-    }
-    if (character === "[") {
-      bracketDepth += 1;
-      continue;
-    }
-    if (character === "]" && bracketDepth > 0) {
-      bracketDepth -= 1;
-      continue;
-    }
-    if (bracketDepth !== 0 || character !== "#") continue;
-    if (!selector.startsWith(id, index + 1)) continue;
-    const following = selector[index + id.length + 1] ?? "";
-    if (!/[A-Za-z0-9_-]/.test(following)) return true;
-  }
-  return false;
-}
-
-function reducedMotionKeepsAtlasVisible(source) {
+function reducedMotionKeepsPictureVisible(source) {
   const blocks = reducedMotionBlocks(source);
   if (!blocks || blocks.length === 0) return false;
-  // Fail closed on any rule that can hide the canvas. A global rule participates in the
-  // reduced-motion cascade too, and a later reduced-motion block can override an earlier one.
-  return !matches(/([^{}]+)\{([^{}]*)\}/g, source).some((rule) => {
-    const selectors = rule[1].split(",").map((selector) => selector.trim());
-    if (!selectors.some((selector) => selectorTargetsId(selector, "atlas-canvas"))) return false;
-    return /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0*)?)\s*(?:!important\s*)?(?:;|$)/i
-      .test(rule[2]);
-  });
+  // The picture stands still for these visitors, but it must not be taken away from them.
+  return !blocks.some((block) => matches(/([^{}]+)\{([^{}]*)\}/g, block).some((rule) =>
+    /#stage(?![\w-])/.test(rule[1].replace(/\[[^\]]*\]/g, "")) &&
+    /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0*)?)\s*(?:!important\s*)?(?:;|$)/i.test(rule[2])));
 }
 
 function metaContents(attributeName, attributeValue) {
@@ -634,8 +592,41 @@ const scripts = assets.filter((asset) => asset.cleanReference.endsWith(".js"));
 check(stylesheets.length === 1, "The page must reference exactly one local stylesheet.");
 check(scripts.length === 1, "The page must reference exactly one local JavaScript file.");
 
-const referencedAssets = [...stylesheets, ...scripts]
-  .map((asset) => asset.cleanReference)
+// The entry script imports the others, and the stylesheet names the fonts and the stills.
+const siteFile = (reference) => {
+  const path = resolve(root, reference);
+  const contained = pathStaysInside(root, path);
+  return { reference, path, contained, exists: contained && existsSync(path) };
+};
+const modules = [];
+for (const queue = scripts.map((asset) => asset.cleanReference); queue.length > 0;) {
+  const reference = queue.shift();
+  if (modules.some((module) => module.reference === reference)) continue;
+  const file = siteFile(reference);
+  const source = file.exists ? readFileSync(file.path, "utf8") : "";
+  modules.push({ ...file, source });
+  queue.push(...matches(/^\s*(?:import|export)\b[^;]*?\bfrom\s*["']\.\/([^"']+)["']/gm, source).map((match) => match[1]));
+  check(!/\bfrom\s*["'](?!\.\/)|\bimport\s*\(|\bimport\s*["']/.test(source),
+    `${reference} must import only its neighbours, by name.`);
+}
+const styleFiles = stylesheets.filter((asset) => asset.exists)
+  .flatMap((asset) => matches(/url\(\s*["']?([^"')]+)["']?\s*\)/gi, readFileSync(asset.path, "utf8")))
+  .map((match) => siteFile(match[1]));
+for (const file of [...modules, ...styleFiles]) {
+  check(file.contained && file.exists, `Site file ${file.reference} must exist inside website/.`);
+}
+check(!/<(?:script|img|iframe)\b[^>]*\b(?:src|href)="(?:https?:)?\/\//i.test(html) &&
+  !/<link\b(?=[^>]*\brel="(?:stylesheet|preload|modulepreload|icon)")[^>]*\bhref="(?:https?:)?\/\//i.test(html) &&
+  !/\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource/.test(modules.map((module) => module.source).join("\n")),
+"The page must not load anything from, or report anything to, another host.");
+check(existsSync(resolve(root, "fonts/OFL.txt")), "The bundled fonts must carry their Open Font License.");
+for (const [name, family] of [["syne", "Syne"], ["familjen", "Familjen Grotesk"], ["cascadia", "Cascadia Code"]]) {
+  check(!styleFiles.some((file) => file.reference.startsWith(`fonts/${name}`)) ||
+    (existsSync(resolve(root, "fonts/OFL.txt")) && readFileSync(resolve(root, "fonts/OFL.txt"), "utf8").includes(`${family}: Copyright`)),
+  `fonts/OFL.txt must name the copyright holders of ${family}.`);
+}
+
+const referencedAssets = [...stylesheets.map((asset) => asset.cleanReference), ...modules.map((module) => module.reference)]
   .sort();
 const documentedAssets = documentedAssetReferences(readme);
 check(sameAssetInventory(documentedAssets, referencedAssets),
@@ -666,9 +657,9 @@ check(/^website\/\*\*\/\*\.css text eol=lf$/m.test(gitAttributes),
 check(/^website\/\*\*\/\*\.js text eol=lf$/m.test(gitAttributes),
   ".gitattributes must normalize nested website JavaScript to LF.");
 
-for (const asset of [...stylesheets, ...scripts]) {
-  checkTracked(`website/${asset.cleanReference}`,
-    `Referenced asset ${asset.reference} must be tracked in Git.`);
+for (const reference of new Set([...assets.map((asset) => asset.cleanReference),
+  ...modules.map((module) => module.reference), ...styleFiles.map((file) => file.reference), "fonts/OFL.txt"])) {
+  checkTracked(`website/${reference}`, `Site file ${reference} must be tracked in Git.`);
 }
 
 const structuredData = matches(/<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi);
@@ -689,19 +680,32 @@ check(structuredDataDiagnostic('{"operatingSystem":"Windows"}') === "",
 
 check(/<html\b[^>]*\bclass="[^"]*\bno-js\b[^"]*"[^>]*\blang="en"/i.test(html), "The document must ship with the no-JavaScript fallback class and language.");
 check(!/<button\b(?![^>]*\btype="button")[^>]*>/i.test(html), "Every button must declare type=button.");
-check(!/<article\b[^>]*\btabindex=/i.test(html), "Noninteractive article cards must not be keyboard tab stops.");
-check(/<p\b[^>]*class="[^"]*\bhero__eyebrow\b[^"]*"[^>]*>\s*Local code navigation for AI agents\s*<\/p>/i.test(html),
-  "The hero eyebrow must remain text-only without the decorative cyan dot.");
-const heroLeadMarkup = /<p\b[^>]*class="[^"]*\bhero__lead\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i.exec(html)?.[1] ?? "";
-const heroLeadText = heroLeadMarkup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-check(heroLeadText === "Explore large C# and mixed C#/F# repos through MCP or the CLI. Focused answers. Clear confidence labels.",
-  "The hero must introduce local navigation, MCP and CLI access, and confidence labels.");
-check(matches(/<span\b[^>]*>/gi, heroLeadMarkup).length === 6,
-  "The compact desktop hero lead must expose six lines for its visual contour.");
-check(/Connect your agent or call a tool from your terminal\. Same executable\. Same local engine\./i.test(html),
-  "The plain-language introduction must explain the shared MCP and CLI engine.");
-check(/<p\b[^>]*class="[^"]*\bhero__eyebrow\b[^"]*"[^>]*>[\s\S]*?<div\b[^>]*class="[^"]*\bhero__copy\b[^"]*"[^>]*>[\s\S]*?<figure\b[^>]*class="[^"]*\batlas\b[^"]*"[^>]*>[\s\S]*?<div\b[^>]*class="[^"]*\bhero__details\b[^"]*"[^>]*>[\s\S]*?<div\b[^>]*class="[^"]*\bhero__plain-language\b[^"]*"[^>]*>/i.test(html),
-  "The hero source order must keep its eyebrow and headline before the centered atlas, followed by the explanation and plain-language note.");
+const plain = (markup) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+const page = (id) => new RegExp(`<section\\b[^>]*\\bid="${id}"[\\s\\S]*?</section>`, "i").exec(html)?.[0] ?? "";
+check(matches(/<section\b[^>]*\bid="([^"]+)"/gi).map((match) => match[1]).join(" ") === "top find map proof trust connect rise",
+  "The page must keep its seven parts in the order of the flight.");
+check(matches(/<h1\b/gi).length === 1 && matches(/<h2\b/gi).length === 6, "Every part must have one headline of its own.");
+check(/large C# and mixed C#\/F# repositories/.test(plain(page("top"))) && /\bMCP\b/.test(plain(page("top"))) &&
+  /\bterminal\b/.test(plain(page("top"))) && /how far it can be trusted/.test(plain(page("top"))),
+  "The first part must introduce local navigation, MCP and CLI access, and confidence labels.");
+
+// The numbers on the page are read from the same data that the map draws.
+const { PROJECTS, FOUND, HITS } = await import("./roslyn.js");
+const users = PROJECTS.map(() => []);
+PROJECTS.forEach((project, index) => project[4].forEach((other) => users[other].push(index)));
+const felt = new Set([0]);
+for (const index of felt) users[index].forEach((user) => felt.add(user));
+check(PROJECTS.length === roslynBaseline.counts.projects,
+  "The map must hold as many projects as the pinned Roslyn baseline.");
+check(plain(page("map")).includes(`${PROJECTS.length} C# and F# projects`) &&
+  plain(page("map")).includes(`Change one project, ${felt.size - 1} feel it.`) &&
+  plain(page("map")).includes(`${users[0].length} projects refer to it, ${felt.size - 1 - users[0].length} more reach it`),
+"The numbers beside the map must agree with the projects and references that it draws.");
+check(plain(page("find")).startsWith(`One name, ${FOUND.lines} lines.`) &&
+  plain(page("find")).includes(`${FOUND.lines} lines in ${FOUND.files} files`) && HITS.length < FOUND.lines,
+"The numbers of the text search must agree with the data of the wall behind them.");
+check(plain(page("find")).includes(`line: ${roslynBaseline.understandingTarget.calleeLine}, column: ${roslynBaseline.understandingTarget.calleeColumn}`),
+  "The question to the compiler must name the integration-tested symbol position.");
 
 const understanding = roslynBaseline.understandingTarget;
 const understandingSource = htmlCode("anatomy-raw");
@@ -742,6 +746,9 @@ if (definitionExampleText) {
         Number.isInteger(declaration.startLine) &&
         Number.isInteger(declaration.endLine)),
     "The definition example must point at the pinned Roslyn declaration.");
+    check(example.declarations[0]?.startLine === roslynBaseline.methodTarget.line &&
+      plain(page("find")).includes(`on lines ${example.declarations[0].startLine} to ${example.declarations[0].endLine} of`),
+    "The compiler's answer beside the search must name the lines of the definition example.");
     check(example.body?.path === understanding.calleeDefinitionPath &&
       example.body.source.includes(understanding.calleeSignature) &&
       example.body.freshness === "live",
@@ -762,7 +769,7 @@ if (definitionExampleText) {
   }
 }
 
-const anatomySection = /<section\b[^>]*\bid="anatomy"[\s\S]*?<\/section>/i.exec(html)?.[0] ?? "";
+const anatomySection = page("proof");
 check(/compile ownership comes from the index[\s\S]*bounded live source read supplies the declared receiver type/i.test(anatomySection),
   "The walkthrough must distinguish indexed compile ownership from live receiver-type evidence.");
 check(!/same bytes|same immutable solution snapshot|live body\s*·\s*pinned snapshot/i.test(anatomySection),
@@ -776,10 +783,10 @@ check(/indexed ownership[\s\S]*text\s*·\s*live receiver context[\s\S]*exact\s*�
 
 check(/one shared Phoenix daemon per workspace/i.test(html),
   "The trust boundary must state that attached agents share one Phoenix daemon per workspace.");
-check(/joins one shared runtime[\s\S]*one index writer, one watcher, one warm semantic estate/i.test(html),
-  "The operational signals must describe the shared-daemon runtime that agents join transparently.");
-check(/share one Phoenix daemon per workspace[\s\S]*typed, actionable cause/i.test(html),
-  "The FAQ must explain multi-agent daemon sharing and the typed startup-failure surface.");
+check(/one shared Phoenix daemon per workspace: one index writer, one watcher and one warm semantic state/i.test(plain(page("connect"))),
+  "The page must describe the shared-daemon runtime that agents join transparently.");
+check(/typed, actionable cause/i.test(plain(page("connect"))),
+  "The page must explain the typed startup-failure surface.");
 check(!/\bread-only follower\b|\bwriter\/follower\b/i.test(html),
   "The site must not describe the retired writer/follower topology as the current runtime.");
 check(/Bounded F# support includes search, indexed declarations, outlines, position lookups, definitions through a supported F# project-reference closure, implementations, callers and callees, compiler-bound references across proven workspace dependents, and single-target netstandard2\.0\/2\.1 semantics\./i.test(html) &&
@@ -787,34 +794,11 @@ check(/Bounded F# support includes search, indexed declarations, outlines, posit
   !/references (?:only )?in the selected project|project-to-project F# references remain unsupported|F# implementations, callers, callees, and hierarchy remain unsupported|callers, callees[^.]*remain unsupported/i.test(html),
   "The F# summary must state supported workspace navigation and the remaining language boundaries without retaining retired restrictions.");
 
-const proofCards = matches(/<article\b[^>]*class="[^"]*\bproof-card\b[^"]*"[^>]*>[\s\S]*?<\/article>/gi)
-  .map((match) => match[0]);
-const ordinaryProofCards = proofCards.filter((card) => !/\bproof-card--hero\b/i.test(card));
-const portalCard = ordinaryProofCards.find((card) =>
-  /<span\b[^>]*class="proof-card__label"[^>]*>\s*Operations portal\s*<\/span>/i.test(card)) ?? "";
-const sharedDaemonCard = ordinaryProofCards.find((card) =>
-  /<span\b[^>]*class="proof-card__label"[^>]*>\s*Shared daemon\s*<\/span>/i.test(card)) ?? "";
-const portalCardTag = /^<article\b[^>]*>/i.exec(portalCard)?.[0] ?? "";
-const sharedDaemonCardTag = /^<article\b[^>]*>/i.exec(sharedDaemonCard)?.[0] ?? "";
-check(ordinaryProofCards.length === 6, "The proof dashboard must contain six ordinary proof cards.");
-check(Boolean(portalCard), "The proof dashboard must contain the Operations portal card.");
-check(ordinaryProofCards.at(-1) === portalCard, "Operations portal must remain the last ordinary proof card.");
-check(Boolean(sharedDaemonCard), "The proof dashboard must contain the Shared daemon card.");
-check(/\bproof-card--shared\b/i.test(sharedDaemonCardTag),
-  "The Shared daemon card must use its responsive stylesheet class.");
-check(!/\bstyle=/i.test(sharedDaemonCardTag),
-  "The Shared daemon card must not bypass responsive grid rules with an inline style.");
-check(/\bproof-card--wide\b/i.test(portalCardTag), "The Operations portal card must declare its wide-card layout intent.");
-check(/style="[^"]*grid-column:\s*1\s*\/\s*-1\s*;?[^"]*"/i.test(portalCardTag), "The Operations portal card must span the full grid at desktop and tablet widths.");
-check(/early-access/i.test(portalCard), "The Operations portal card must disclose its early-access status.");
-check(/up to eight configured workspaces/i.test(portalCard),
-  "The Operations portal card must disclose its configured-workspace bound.");
-check(!/every local instance/i.test(portalCard),
-  "The Operations portal card must not claim unbounded local-instance discovery.");
-check(/href="https:\/\/github\.com\/grlap\/PhoenixCodeNav\/blob\/main\/src\/CodeNav\.Portal\/README\.md"/i.test(portalCard),
-  "The Operations portal card must link to its setup guide.");
-check(proofCards.filter((card) => /\bproof-card--wide\b/i.test(/^<article\b[^>]*>/i.exec(card)?.[0] ?? "")).length === 1,
-  "Only the Operations portal card may use the wide-card grid rule.");
+check(["exact", "indexed", "heuristic"].every((label) => page("trust").includes(`>${label}</dt>`)),
+  "The page must explain all three confidence labels.");
+const portalLink = matches(/<a\b[^>]*href="https:\/\/github\.com\/grlap\/PhoenixCodeNav\/blob\/main\/src\/CodeNav\.Portal\/README\.md"[^>]*>([^<]*)<\/a>/gi);
+check(portalLink.length === 1 && /early access/i.test(portalLink[0][1]),
+  "The link to the Operations portal must disclose its early-access status.");
 
 const installGuideUrl = "https://github.com/grlap/PhoenixCodeNav#install-work-machine";
 const installGuideLinks = matches(/<a\b[^>]*>/gi)
@@ -824,11 +808,9 @@ check(!/<section\b[^>]*\bid="setup"/i.test(html) && !/From source to first answe
   "The website must leave installation guidance to the README instead of embedding a setup walkthrough.");
 check(!/href="#setup"/i.test(html),
   "The website must not retain links to the removed setup section.");
-check(installGuideLinks.length === 3 && installGuideLinks.every((tag) =>
+check(installGuideLinks.length === 2 && installGuideLinks.every((tag) =>
   attribute(tag, "target") === "_blank" && attribute(tag, "rel").split(/\s+/).includes("noopener")),
-"The hero, MCP/CLI access section, and footer must link safely to the README installation guide.");
-check(/<section\b[^>]*id="capabilities"[\s\S]*<section\b[^>]*id="use"[\s\S]*<section\b[^>]*id="trust"[\s\S]*<details\b[^>]*id="technical"[\s\S]*<section\b[^>]*id="anatomy"/i.test(html),
-"The landing page must lead with capabilities, access, and boundaries while keeping the technical walkthrough in an optional disclosure.");
+"The first and the last part must link safely to the README installation guide.");
 
 const robots = modeRobots;
 if (launchMode) {
@@ -848,45 +830,10 @@ if (launchMode) {
 
 const stylesheet = stylesheets.length === 1 && stylesheets[0].exists ? readFileSync(stylesheets[0].path, "utf8") : "";
 const script = scripts.length === 1 && scripts[0].exists ? readFileSync(scripts[0].path, "utf8") : "";
-check(/const cx = width \* 0\.5;\s*const cy = height \* 0\.5;/i.test(script) &&
-  /horizon = parseFloat\(getComputedStyle\(sphere\)\.width\) \/ 2/.test(script),
-  "The centered hero atlas must draw the same sphere that the layout reserves.");
-check(/\.proof-dashboard\s+\.proof-card\.proof-card--shared\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/i.test(stylesheet),
-  "The Shared daemon card must span the proof dashboard without bypassing responsive CSS.");
-check(/\.setup-step__copy\s*\{[^}]*min-width:\s*0/i.test(stylesheet) &&
-  /\.setup-step__copy\s+code\s*\{[^}]*overflow-wrap:\s*anywhere/i.test(stylesheet),
-"The larger anatomy copy must not let long inline identifiers widen the mobile layout.");
-check(/\.setup__head\s*\{[^}]*margin:\s*clamp\(40px,\s*4\.5vw,\s*64px\)\s+0/i.test(stylesheet),
-  "The anatomy heading must retain breathing room below its section label.");
-check(/\.hero__line\s*\{[^}]*overflow:\s*hidden[^}]*padding-bottom:\s*0\.2em[^}]*margin-bottom:\s*-0\.12em/i.test(stylesheet) &&
-  /\.hero__line--accent\s*>\s*span\s*\{[^}]*padding-bottom:\s*0\.18em[^}]*margin-bottom:\s*-0\.18em/i.test(stylesheet),
-  "The animated hero lines and gradient span must paint full descenders without changing line rhythm.");
-check(/\.hero__stage\s*\{[^}]*grid-template-areas:\s*"headline atlas details"/i.test(stylesheet) &&
-  /\.atlas\s*\{[^}]*grid-area:\s*atlas/i.test(stylesheet),
-  "The desktop hero must place the atlas between its headline and supporting details.");
-check(/@media\s*\(max-width:\s*1020px\)[\s\S]*?\.hero__stage\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)[^}]*grid-template-areas:\s*"headline"\s*"atlas"\s*"details"/i.test(stylesheet),
-  "The compact hero must preserve a readable headline, atlas, explanation, and plain-language sequence.");
-check(/\.hero__line\s*\{[^}]*width:\s*var\(--line-width/i.test(stylesheet) &&
-  /\.hero__lead\s*>\s*span\s*\{[^}]*margin-left:\s*var\(--line-inset/i.test(stylesheet),
-  "Both hero text contours must use their measured line boundaries.");
-check(/Math\.sqrt\(Math\.max\(0, radius \* radius - dy \* dy\)\)/.test(script) &&
-  /document\.fonts\?\.ready\.then\(resize\)/.test(script),
-  "The text contour must follow the sphere geometry and update when fonts become ready.");
-check(/\.hero__stage\s*\{[^}]*--sphere-size:\s*clamp\(/i.test(stylesheet) &&
-  /\.atlas__void\s*\{[^}]*width:\s*var\(--sphere-size\)[^}]*height:\s*var\(--sphere-size\)/i.test(stylesheet) &&
-  !/horizonScale/.test(script),
-  "The hero must share one fluid sphere size between its canvas and text layout.");
-check(/@media\s*\(min-width:\s*1021px\)[\s\S]*?\.nav__links a,\s*\.nav__github\s*\{[^}]*font-size:\s*17px/i.test(stylesheet) &&
-  /\.hero__lead\s*\{[^}]*font-size:\s*clamp\(18px,\s*1\.55vw,\s*24px\)/i.test(stylesheet) &&
-  /@media\s*\(min-width:\s*1021px\)[\s\S]*?\.hero__plain-language p\s*\{[^}]*font-size:\s*19px/i.test(stylesheet) &&
-  /\.capability-grid p\s*\{[^}]*font-size:\s*18px/i.test(stylesheet) &&
-  /\.access-card\s*>\s*p\s*\{[^}]*font-size:\s*18px/i.test(stylesheet) &&
-  /@media\s*\(min-width:\s*1021px\)[\s\S]*?\.faq details p\s*\{[^}]*font-size:\s*18px/i.test(stylesheet),
-"The desktop breakpoint must retain the larger navigation, hero, capability, access-card, and FAQ type scale.");
 const readableFontSize = (value) => {
   const normalized = value.trim();
   const supported = /^\d+(?:\.\d+)?px$/i.test(normalized) ||
-    /^clamp\(\s*\d+(?:\.\d+)?px\s*,\s*\d+(?:\.\d+)?(?:px|vw)\s*,\s*\d+(?:\.\d+)?px\s*\)$/i.test(normalized);
+    /^clamp\(\s*\d+(?:\.\d+)?px\s*,\s*(?:\d+(?:\.\d+)?(?:px|vw|vh)|min\(\s*\d+(?:\.\d+)?vw\s*,\s*\d+(?:\.\d+)?vh\s*\))\s*,\s*\d+(?:\.\d+)?px\s*\)$/i.test(normalized);
   const pixelSizes = matches(/\d+(?:\.\d+)?px/gi, normalized).map((match) => Number.parseFloat(match[0]));
   return supported && pixelSizes.length > 0 && pixelSizes.every((size) => size >= 12);
 };
@@ -1159,6 +1106,8 @@ check([
   "calc(8px + 1vw)",
   "clamp(12px, calc(8px + 1vw), 14px)",
   "clamp(12px, 1vw, 11px)",
+  "clamp(8px, min(1vw, 2vh), 14px)",
+  "clamp(12px, min(1vw, 2em), 14px)",
   "0.75rem",
 ].every((value) => !readableFontSize(value)),
   "The font-size guard must fail closed for sub-12px and unsupported computed values.");
@@ -1192,38 +1141,30 @@ const malformedFontSizeFixture = inspectFontSizeDeclarations(`{font-size:${" ".r
 check(!malformedFontSizeFixture.lexicallyComplete && malformedFontSizeFixture.discovered === 1 &&
   malformedFontSizeFixture.values.length === 0,
 "The font-size declaration parser must scan large malformed values deterministically and fail closed.");
-check(stylesheet.includes(".no-js .atlas__controls"), "CSS must hide dead atlas controls without JavaScript.");
-check(!/function setupTabs\b/.test(script) && !/\.(?:config-tabs|config-panel|first-question)/.test(stylesheet),
-  "The removed installation walkthrough must not leave tab behavior or presentation behind.");
-check(!/data-atlas-step|\bstepButtons\b/.test(script),
-  "The removed atlas step controls must not leave dead JavaScript wiring behind.");
-check(/let copied = false;[\s\S]*?copied = document\.execCommand\("copy"\);[\s\S]*?finally\s*{\s*textarea\.remove\(\);\s*}[\s\S]*?if \(!copied\) throw new Error/.test(script),
-  "The legacy clipboard fallback must report a false copy result and always remove its textarea.");
+check(["#stage", ".motion", ".course", ".choice", ".search", ".steps", ".ways", ".code button"]
+  .every((control) => stylesheet.includes(`.no-js ${control}`)),
+"CSS must hide the controls that do nothing without JavaScript.");
+check(/\.no-js \[hidden\]\s*\{[^}]*display:\s*block/i.test(stylesheet), "Without JavaScript every answer and every example must be in view.");
 check(stylesheet.includes(".motion-paused *"), "CSS must pause continuous animation in the global motion-paused state.");
-check(reducedMotionKeepsAtlasVisible("@media (prefers-reduced-motion: reduce) { #atlas-canvas { display: block; } }"),
-  "The reduced-motion atlas guard must accept a visible still canvas.");
-check(!reducedMotionKeepsAtlasVisible("@media (prefers-reduced-motion: reduce) { #atlas-canvas { display: none !important; } }"),
-  "The reduced-motion atlas guard must reject a hidden still canvas.");
-check(!reducedMotionKeepsAtlasVisible("@media (prefers-reduced-motion: reduce) { #atlas-canvas { display: block; } } #atlas-canvas { display: none; }"),
-  "The reduced-motion atlas guard must reject a globally hidden canvas.");
-check(!reducedMotionKeepsAtlasVisible("@media (prefers-reduced-motion: reduce) { #atlas-canvas { display: block; } } html #atlas-canvas { display: none; }"),
-  "The reduced-motion atlas guard must reject a compound selector that hides the canvas.");
-check(reducedMotionKeepsAtlasVisible("@media (prefers-reduced-motion: reduce) { #atlas-canvas { display: block; } } [href='#atlas-canvas'] { display: none; }"),
-  "The reduced-motion atlas guard must not mistake an attribute value for the canvas selector.");
-check(!reducedMotionKeepsAtlasVisible("@media (prefers-reduced-motion: reduce) { #atlas-canvas { display: block; } } @media (prefers-reduced-motion: reduce) { #atlas-canvas { visibility: hidden; } }"),
-  "The reduced-motion atlas guard must inspect every matching media block.");
-check(reducedMotionKeepsAtlasVisible(stylesheet) &&
-  /let state = reducedMotion\.matches \? 3 : 0/.test(script) &&
-  /function canAnimate\(\)\s*\{[\s\S]*?!reducedMotion\.matches/.test(script),
-"Reduced-motion visitors must see the final atlas state without continuous animation.");
-check(/function updatePauseButton\(\)[\s\S]*?const motionPaused = reducedMotion\.matches \|\| userPaused[\s\S]*?setGlobalMotionPaused\(motionPaused\)/.test(script),
-  "The atlas pause state must combine live media preference with independent user intent.");
-check(/pauseButton\.addEventListener\("click"[\s\S]*?updatePauseButton\(\)/.test(script), "The pause button click handler must update the global pause state.");
-check(/function applyReducedMotionPreference\(\)[\s\S]*?stopFrameLoop\(\)[\s\S]*?clearTimeout\(timer\)[\s\S]*?if \(reducedMotion\.matches\)[\s\S]*?setState\(3\)[\s\S]*?draw\(performance\.now\(\), true\)[\s\S]*?startFrameLoop\(\)[\s\S]*?scheduleStep\(\)/.test(script),
-  "Live reduced-motion changes must stop work, draw state 3, and restore animation only through canAnimate.");
-check(/reducedMotion\.addEventListener\("change", applyReducedMotionPreference\)/.test(script),
-  "The atlas must react when prefers-reduced-motion changes after page load.");
-check(/function init\(\)[\s\S]*?document\.documentElement\.classList\.replace\("no-js", "js"\);[\s\S]*?window\.__phoenixReady = true/.test(script), "Successful initialization must reveal JavaScript controls before setting the readiness marker.");
+check(reducedMotionKeepsPictureVisible("@media (prefers-reduced-motion: reduce) { #stage { opacity: 1; } }"),
+  "The reduced-motion guard must accept a visible still picture.");
+check(!reducedMotionKeepsPictureVisible("@media (prefers-reduced-motion: reduce) { html #stage { display: none !important; } }"),
+  "The reduced-motion guard must reject a hidden picture.");
+check(!reducedMotionKeepsPictureVisible("@media (prefers-reduced-motion: reduce) { #stage { opacity: 1; } } @media (prefers-reduced-motion: reduce) { #stage { visibility: hidden; } }"),
+  "The reduced-motion guard must inspect every matching media block.");
+check(reducedMotionKeepsPictureVisible("@media (prefers-reduced-motion: reduce) { #stage-note, [href='#stage'] { display: none; } }"),
+  "The reduced-motion guard must not mistake another name for the picture.");
+check(reducedMotionKeepsPictureVisible(stylesheet), "Reduced-motion visitors must still see the picture.");
+check(/let paused = calmQuery\.matches \|\| store\.get\(\);/.test(script) &&
+  /calmQuery\.addEventListener\('change', \(\) => setPaused\(calmQuery\.matches \|\| store\.get\(\)\)\)/.test(script),
+"The motion state must combine the live media preference with the visitor's own choice.");
+check(/if \(\(!paused \|\| [^)]*\) && !document\.hidden\) raf = requestAnimationFrame\(frame\);/.test(script),
+  "The frame loop must rest while motion is paused and while the page is hidden.");
+check(/catch \(error\) \{[^}]*flat\(\);/.test(script) && /'webglcontextlost', \(e\) => \{[^}]*flat\(\);/.test(script),
+  "Without WebGL 2, or when its context is lost, the page must fall back to its stills.");
+check(/navigator\.clipboard\.writeText[\s\S]*?catch \{[\s\S]*?selection\.addRange\(range\);[\s\S]*?button\.textContent = 'Selected'/.test(script),
+  "When the clipboard is not available, the copy button must select the text and say so.");
+check(/classList\.replace\('no-js', 'js'\);[\s\S]*?window\.__phoenixReady = true/.test(script), "Successful initialization must reveal JavaScript controls before setting the readiness marker.");
 check(!/<script>[^<]*classList\.replace\("no-js", "js"\)/i.test(html), "Inline markup must not disable the fallback before the external script loads.");
 
 if (failures.length) {
