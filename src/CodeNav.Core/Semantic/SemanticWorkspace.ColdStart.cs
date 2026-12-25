@@ -20,12 +20,23 @@ public sealed class SemanticSolutionLease : IDisposable
         Solution = solution;
         Coverage = coverage;
         RequestedProjectIds = requestedProjectIds.ToImmutableArray();
+        SearchScope = RequestedProjectIds.Length == solution.ProjectIds.Count
+            ? null
+            : RequestedProjectIds.Select(id => solution.GetProject(id)!).ToImmutableHashSet();
         _release = release;
     }
 
     public Solution Solution { get; }
     public ClusterCoverage Coverage { get; }
     internal ImmutableArray<ProjectId> RequestedProjectIds { get; }
+
+    /// <summary>The projects that a search may read, or null when that is the whole solution. The
+    /// solution also keeps projects of earlier calls. Nothing has compared those with the index
+    /// since, so a use found in one of them may no longer exist.</summary>
+    internal IImmutableSet<Project>? SearchScope { get; }
+
+    internal IImmutableSet<Document>? SearchScopeDocuments =>
+        SearchScope?.SelectMany(project => project.Documents).ToImmutableHashSet();
 
     public void Deconstruct(out Solution solution, out ClusterCoverage coverage)
     {
@@ -88,9 +99,7 @@ public sealed partial class SemanticWorkspace
     private sealed record LoadedSnapshot(
         ProjectId Id,
         (long Count, long Sum) Fingerprint,
-        string ModelIdentity,
-        IReadOnlySet<string> DirectReferences,
-        IReadOnlySet<string> PhysicalReferenceNames);
+        string ModelIdentity);
 
     private sealed record PlannedProject(
         string Name,
@@ -156,6 +165,8 @@ public sealed partial class SemanticWorkspace
         public required long QueueTicks { get; init; }
         public string? FailureCause { get; private set; }
         public IReadOnlyList<DocumentInfo> Documents { get; private set; } = [];
+
+        public bool IsUsable => Resources is not null && FailureCause is null && Documents.Count > 0;
 
         public static PreparedProject Failed(PlannedProject plan, string? cause = null,
             long queueTicks = 0) => new()
@@ -758,22 +769,12 @@ public sealed partial class SemanticWorkspace
                 {
                     loadedBefore ??= _loaded.Count;
                     plannedGeneration = _workspaceGeneration;
-                    Solution plannedSolution = _workspace.CurrentSolution;
-                    Dictionary<ProjectId, string> namesById = _loaded.ToDictionary(
-                        pair => pair.Value.Id, pair => pair.Key);
                     resident = _loaded.ToDictionary(
                         pair => pair.Key,
                         pair => new LoadedSnapshot(
                             pair.Value.Id,
                             pair.Value.Fingerprint,
-                            pair.Value.ModelIdentity,
-                            plannedSolution.GetProject(pair.Value.Id)?.AllProjectReferences
-                                .Select(reference => namesById.GetValueOrDefault(reference.ProjectId))
-                                .Where(name => name is not null)
-                                .Cast<string>()
-                                .ToHashSet(StringComparer.OrdinalIgnoreCase)
-                            ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-                            pair.Value.PhysicalReferenceNames),
+                            pair.Value.ModelIdentity),
                         StringComparer.OrdinalIgnoreCase);
                     lock (_planningOwnershipSync)
                     {
@@ -857,65 +858,16 @@ public sealed partial class SemanticWorkspace
 
                 List<SemanticProjectEdge> requestedEdges =
                     queries.SemanticProjectEdges(requested, cancellationToken);
-                Dictionary<string, List<SemanticProjectEdge>> edgesByProject = requestedEdges
-                    .GroupBy(edge => edge.FromProject, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(group => group.Key, group => group.ToList(),
-                        StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, CSharpReferenceNode> requestedReferences =
+                    DeclaredReferences(rowsByProject, requestedEdges);
                 Dictionary<string, HashSet<string>> ensuredByProject =
                     ensureReferenceTo is { Count: > 0 }
                         ? queries.SemanticCSharpReachability(requested, ensureReferenceTo,
                             cancellationToken)
                         : new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-                var missingEnsured = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var retiredOperationReferences = new HashSet<string>(
-                    StringComparer.OrdinalIgnoreCase);
-                foreach (string name in residentRequested)
-                {
-                    ensuredByProject.TryGetValue(name, out HashSet<string>? ensured);
-                    if (ensured is not null &&
-                        ensured.Any(target => !resident[name].DirectReferences.Contains(target)))
-                        missingEnsured.Add(name);
-
-                    var desiredReferences = new HashSet<string>(
-                        resident[name].PhysicalReferenceNames,
-                        StringComparer.OrdinalIgnoreCase);
-                    if (ensured is not null) desiredReferences.UnionWith(ensured);
-                    if (resident[name].DirectReferences.Any(reference =>
-                            !desiredReferences.Contains(reference)))
-                        retiredOperationReferences.Add(name);
-                }
-                var missingPhysical = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (string name in residentRequested)
-                {
-                    if (!edgesByProject.TryGetValue(name,
-                            out List<SemanticProjectEdge>? projectEdges)) continue;
-                    if (projectEdges.Any(edge =>
-                            edge.ToLanguage.Equals("cs", StringComparison.OrdinalIgnoreCase) &&
-                            requested.Contains(edge.ToProject) &&
-                            !resident[name].DirectReferences.Contains(edge.ToProject)))
-                        missingPhysical.Add(name);
-                }
-                List<string> toLoad = TopoOrder(requested
+                List<string> toLoad = requested
                     .Where(name => !resident.ContainsKey(name) || changed.Contains(name))
-                    .ToList(), requestedEdges);
-                var toLoadSet = new HashSet<string>(toLoad, StringComparer.OrdinalIgnoreCase);
-                var rewireCandidates = new HashSet<string>(missingEnsured,
-                    StringComparer.OrdinalIgnoreCase);
-                rewireCandidates.UnionWith(retiredOperationReferences);
-                rewireCandidates.UnionWith(missingPhysical);
-                foreach ((string name, LoadedSnapshot loaded) in resident)
-                {
-                    if (loaded.PhysicalReferenceNames.Overlaps(toLoadSet))
-                        rewireCandidates.Add(name);
-                }
-                foreach (string name in residentRequested)
-                {
-                    if (ensuredByProject.TryGetValue(name,
-                            out HashSet<string>? ensuredReferences) &&
-                        ensuredReferences.Overlaps(toLoadSet))
-                        rewireCandidates.Add(name);
-                }
-                rewireCandidates.ExceptWith(toLoadSet);
+                    .Order(StringComparer.OrdinalIgnoreCase).ToList();
                 topoTicks += System.Diagnostics.Stopwatch.GetTimestamp() - phase;
 
                 var skipped = new List<string>();
@@ -952,6 +904,14 @@ public sealed partial class SemanticWorkspace
                         failed.Add(name);
                         continue;
                     }
+                    if (!filesByProject.TryGetValue(name, out List<(string Path, long Size)>? files))
+                    {
+                        // Perhaps the project only collects references. Its source can also come from
+                        // an import or from its build, and nothing here can tell these cases apart.
+                        failed.Add(name);
+                        failureCauses[name] = "csharp_semantic_source_not_indexed";
+                        continue;
+                    }
                     (long, long) fingerprint = fingerprints.TryGetValue(name, out var value)
                         ? value : (0L, 0L);
                     ProjectId id = plannedIds[name];
@@ -965,7 +925,7 @@ public sealed partial class SemanticWorkspace
                         : applies ? new(role, Content: null) : null;
                     plans.Add(new PlannedProject(
                         name, row, id, ModelIdentity(name), fingerprint,
-                        filesByProject.GetValueOrDefault(name) ?? [],
+                        files,
                         authority.HasPotentialAuthority,
                         authority.HasPotentialTargetsAuthority,
                         packageAuthority,
@@ -1030,7 +990,7 @@ public sealed partial class SemanticWorkspace
                                     .ConfigureAwait(false);
                             if (!handle.Project.EnsureIndexedFallbacks(queries,
                                     cancellationToken, TestOnlyAfterIndexedFallbackLock) ||
-                                handle.Project.Documents.Count == 0)
+                                !handle.Project.IsUsable)
                             {
                                 failed.Add(handle.Project.Identity.Name);
                                 if (handle.Project.FailureCause is { } cause)
@@ -1129,64 +1089,19 @@ public sealed partial class SemanticWorkspace
                                 if (!workingLoaded.Remove(name, out LoadedProject? old)) continue;
                                 removed[name] = old;
                                 next = next.RemoveProject(old.Id);
-                                _log(changed.Contains(name)
-                                    ? $"Semantic reload (files changed): {name}"
-                                    : $"Semantic reload (operation reference wiring changed): {name}");
+                                _log($"Semantic reload (files changed): {name}");
                             }
 
+                            var added = new Dictionary<string, ProjectInfo>(
+                                StringComparer.OrdinalIgnoreCase);
                             foreach (string name in toLoad)
                             {
                                 if (!prepared.TryGetValue(name,
                                         out PreparedProjectHandle? handle) ||
-                                    handle.Project.FailureCause is not null ||
-                                    handle.Project.Resources is null ||
-                                    handle.Project.Documents.Count == 0)
+                                    !handle.Project.IsUsable)
                                     continue;
                                 PreparedProject project = handle.Project;
-                                var projectReferences = new List<ProjectReference>();
-                                var referenceIds = new HashSet<ProjectId>();
-                                var wiredNames = new HashSet<string>(
-                                    StringComparer.OrdinalIgnoreCase);
-                                var physicalTargets = (edgesByProject.GetValueOrDefault(name) ?? [])
-                                    .Where(edge => edge.ToLanguage.Equals("cs",
-                                        StringComparison.OrdinalIgnoreCase))
-                                    .Select(edge => edge.ToProject)
-                                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-                                bool TryWire(string target)
-                                {
-                                    if (target.Equals(name, StringComparison.OrdinalIgnoreCase) ||
-                                        !workingLoaded.TryGetValue(target,
-                                            out LoadedProject? dependency) ||
-                                        !referenceIds.Add(dependency.Id) ||
-                                        ReachesId(next, dependency.Id, project.Identity.ProjectId))
-                                        return false;
-                                    projectReferences.Add(new ProjectReference(dependency.Id));
-                                    wiredNames.Add(target);
-                                    return true;
-                                }
-
-                                foreach (string target in physicalTargets) TryWire(target);
-                                if (ensuredByProject.TryGetValue(name,
-                                        out HashSet<string>? ensuredReferences))
-                                {
-                                    foreach (string target in ensuredReferences) TryWire(target);
-                                }
-
-                                var metadataReferences = new List<MetadataReference>(
-                                    project.FrameworkReferences);
-                                foreach (PreparedMetadataCandidate candidate in
-                                         project.MetadataCandidates)
-                                {
-                                    if (candidate.AssemblyName is { } assembly &&
-                                        (wiredNames.Contains(assembly) ||
-                                         wiredNames.Contains(Path.GetFileNameWithoutExtension(
-                                             candidate.FullPath))))
-                                        continue;
-                                    metadataReferences.Add(candidate.Reference);
-                                }
-
-                                var info = ProjectInfo.Create(
+                                added[name] = ProjectInfo.Create(
                                     project.Identity.ProjectId,
                                     VersionStamp.Create(),
                                     name: name,
@@ -1197,10 +1112,7 @@ public sealed partial class SemanticWorkspace
                                             Path.DirectorySeparatorChar)),
                                     compilationOptions: CompilationOptions,
                                     parseOptions: project.CompilerProfile?.ParseOptions,
-                                    documents: project.Documents,
-                                    projectReferences: projectReferences,
-                                    metadataReferences: metadataReferences);
-                                next = next.AddProject(info);
+                                    documents: project.Documents);
                                 var loadedProject = new LoadedProject
                                 {
                                     Id = project.Identity.ProjectId,
@@ -1212,73 +1124,14 @@ public sealed partial class SemanticWorkspace
                                     ResolvedPackageDllCount = project.ResolvedPackageDllCount,
                                     LastUse = 0,
                                     Resources = handle.TransferResources(),
+                                    FrameworkReferences = project.FrameworkReferences,
                                     MetadataCandidates = project.MetadataCandidates,
-                                    PhysicalReferenceNames = physicalTargets,
                                 };
                                 stagedLoaded[name] = loadedProject;
                                 workingLoaded[name] = loadedProject;
                             }
-
-                            int rewiredProjects = 0;
-                            foreach (string name in rewireCandidates.OrderBy(value => value,
-                                         StringComparer.OrdinalIgnoreCase))
-                            {
-                                if (!workingLoaded.TryGetValue(name,
-                                        out LoadedProject? loadedProject) ||
-                                    next.GetProject(loadedProject.Id) is not { } currentProject)
-                                    continue;
-
-                                var currentMetadataReferences =
-                                    currentProject.MetadataReferences.ToList();
-                                next = next.WithProjectReferences(loadedProject.Id,
-                                    Array.Empty<ProjectReference>());
-                                var projectReferences = new List<ProjectReference>();
-                                var referenceIds = new HashSet<ProjectId>();
-                                var wiredNames = new HashSet<string>(
-                                    StringComparer.OrdinalIgnoreCase);
-
-                                void TryWire(string target)
-                                {
-                                    if (target.Equals(name, StringComparison.OrdinalIgnoreCase) ||
-                                        !workingLoaded.TryGetValue(target,
-                                            out LoadedProject? dependency) ||
-                                        !referenceIds.Add(dependency.Id) ||
-                                        ReachesId(next, dependency.Id, loadedProject.Id))
-                                        return;
-                                    projectReferences.Add(new ProjectReference(dependency.Id));
-                                    wiredNames.Add(target);
-                                }
-
-                                foreach (string target in loadedProject.PhysicalReferenceNames)
-                                    TryWire(target);
-                                if (ensuredByProject.TryGetValue(name,
-                                        out HashSet<string>? ensuredReferences))
-                                {
-                                    foreach (string target in ensuredReferences) TryWire(target);
-                                }
-
-                                var metadataReferences = currentMetadataReferences;
-                                foreach (PreparedMetadataCandidate candidate in
-                                         loadedProject.MetadataCandidates)
-                                {
-                                    if (!metadataReferences.Contains(candidate.Reference))
-                                        metadataReferences.Add(candidate.Reference);
-                                }
-                                var suppressed = loadedProject.MetadataCandidates
-                                    .Where(candidate =>
-                                        candidate.AssemblyName is { } assembly &&
-                                        (wiredNames.Contains(assembly) ||
-                                         wiredNames.Contains(Path.GetFileNameWithoutExtension(
-                                             candidate.FullPath))))
-                                    .Select(candidate => (MetadataReference)candidate.Reference)
-                                    .ToHashSet();
-                                metadataReferences.RemoveAll(suppressed.Contains);
-                                next = next.WithProjectReferences(loadedProject.Id,
-                                    projectReferences);
-                                next = next.WithProjectMetadataReferences(loadedProject.Id,
-                                    metadataReferences);
-                                rewiredProjects++;
-                            }
+                            next = AddAndWireProjects(next, workingLoaded, added,
+                                requestedReferences, ensuredByProject, out int rewiredProjects);
 
                             bool changedSolution = removed.Count > 0 || stagedLoaded.Count > 0 ||
                                                    rewiredProjects > 0;
@@ -1310,8 +1163,11 @@ public sealed partial class SemanticWorkspace
 
                             foreach (string name in requested)
                             {
-                                if (_loaded.TryGetValue(name, out LoadedProject? project))
-                                    project.LastUse = ++_useCounter;
+                                if (!_loaded.TryGetValue(name, out LoadedProject? project)) continue;
+                                project.LastUse = ++_useCounter;
+                                if (requestedReferences.TryGetValue(name,
+                                        out CSharpReferenceNode? references))
+                                    project.References = references;
                             }
                             retentionEviction = EvictForRetention(requested,
                                 deferRetentionEviction);
@@ -1374,7 +1230,9 @@ public sealed partial class SemanticWorkspace
                                     ? frameworkDirectories
                                     : null,
                                 UnprovenCompilerInputs: UnprovenCompilerInputs(requested,
-                                    cancellationToken));
+                                    cancellationToken),
+                                ProjectsMissingDependency: ProjectsMissingDependency(
+                                    _workspace.CurrentSolution, requestedEdges));
                             loadedResult = coverage.LoadedProjects;
                             failedResult = coverage.FailedProjects.Count;
                             SemanticSolutionLease lease = CreateSolutionLease(coverage, requested);
@@ -1447,7 +1305,7 @@ public sealed partial class SemanticWorkspace
             cancellationToken.ThrowIfCancellationRequested();
             if (!_loaded.TryGetValue(name, out LoadedProject? project) ||
                 !reached.TryAdd(name, project)) continue;
-            foreach (string dependency in project.PhysicalReferenceNames)
+            foreach (string dependency in project.References.DirectReferences)
             {
                 if (!consumers.TryGetValue(dependency, out List<string>? known))
                     consumers[dependency] = known = [];
@@ -1476,7 +1334,7 @@ public sealed partial class SemanticWorkspace
             if (project.CompilerProfile is not { } profile) continue;
             if (profile.UnprovenCause is { } cause)
                 ownCauses[name] = cause;
-            else if (project.PhysicalReferenceNames.Any(dependency =>
+            else if (project.References.DirectReferences.Any(dependency =>
                          _loaded.GetValueOrDefault(dependency)?.CompilerProfile?.FrameworkRank >
                          profile.FrameworkRank))
                 ownCauses[name] = CSharpCompilerInputCauses.DependencyTargetFrameworkIncompatible;

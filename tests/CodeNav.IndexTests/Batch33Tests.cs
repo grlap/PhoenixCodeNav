@@ -239,14 +239,16 @@ public class Batch33Tests
             Directory.CreateDirectory(impl);
             File.WriteAllText(Path.Combine(impl, "Impl.csproj"),
                 "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>" +
-                "<ItemGroup><ProjectReference Include=\"../Api/Api.csproj\" /></ItemGroup></Project>");
+                "<ItemGroup><ProjectReference Include=\"../Api/Api.csproj\" />" +
+                "<ProjectReference Include=\"../LoadedHub/LoadedHub.csproj\" /></ItemGroup></Project>");
             File.WriteAllText(Path.Combine(impl, "Handler.cs"),
                 "namespace Impl { public sealed class Handler : Contracts.IContract { public void Go() { } } }");
 
-            var warmReferences = new List<string>();
+            // Candidates without a path to Api that the scan loads anyway, because Impl needs them.
+            var loadedReferences = new List<string>();
             for (int i = 0; i < 20; i++)
             {
-                string name = $"Warm{i:00}";
+                string name = $"Loaded{i:00}";
                 string dir = Path.Combine(root, name);
                 Directory.CreateDirectory(dir);
                 File.WriteAllText(Path.Combine(dir, $"{name}.csproj"),
@@ -255,16 +257,16 @@ public class Batch33Tests
                     $"namespace {name} {{ public class One {{ public string Value = \"Contracts.IContract\"; }} }}");
                 File.WriteAllText(Path.Combine(dir, "Two.cs"),
                     $"namespace {name} {{ public class Two {{ public string Value = \"Contracts.IContract\"; }} }}");
-                warmReferences.Add($"<ProjectReference Include=\"../{name}/{name}.csproj\" />");
+                loadedReferences.Add($"<ProjectReference Include=\"../{name}/{name}.csproj\" />");
             }
 
-            string hub = Path.Combine(root, "WarmHub");
+            string hub = Path.Combine(root, "LoadedHub");
             Directory.CreateDirectory(hub);
-            File.WriteAllText(Path.Combine(hub, "WarmHub.csproj"),
+            File.WriteAllText(Path.Combine(hub, "LoadedHub.csproj"),
                 "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>" +
-                $"<ItemGroup>{string.Join("", warmReferences)}</ItemGroup></Project>");
+                $"<ItemGroup>{string.Join("", loadedReferences)}</ItemGroup></Project>");
             File.WriteAllText(Path.Combine(hub, "Hub.cs"),
-                "namespace WarmHub { public sealed class Hub { } }");
+                "namespace LoadedHub { public sealed class Hub { } }");
 
             for (int i = 0; i < 21; i++)
             {
@@ -286,8 +288,6 @@ public class Batch33Tests
             if (!semantic.FrameworkRefsAvailable) return;
             var tools = new NavigationTools(manager, semantic);
 
-            SemanticRetry.ParseExactWithRetry(() =>
-                tools.Definition(path: "WarmHub/Hub.cs", line: 1, timeoutMs: 90_000));
             JsonElement refs = SemanticRetry.ParseWithRetry(
                 () => tools.References(name: "IContract", timeoutMs: 90_000),
                 json => json.TryGetProperty("partialReason", out JsonElement reason) &&

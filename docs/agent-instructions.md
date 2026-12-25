@@ -90,6 +90,9 @@ ownership, dependencies, or likely tests.
   projects whose `InternalsVisibleTo` grants are unproven. For projects on the .NET Framework
   references (`frameworkRefsSource`), global usings that come from an import Phoenix does not read
   are not reported, so confirm a surprising zero there with a text search.
+- C# `partialReason: unresolved_reference_sites` means that the compiler found possible uses but did
+  not choose one symbol for them, for example because an argument is `dynamic`. These sites are in the
+  answer; read them before you count them as uses.
 - `timing.semanticColdStart` is diagnostic attribution, not an additive total or a cold/cache
   verdict; it never changes the answer. C# keeps its existing phase shape, where
   `metadataReferenceWorkMs` is summed worker activity rather than wall time. F# uses the distinct

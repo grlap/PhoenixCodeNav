@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using CodeNav.Core.Indexing;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -201,6 +202,11 @@ public sealed record SemanticReferences(
     long? ClusterLoadMs = null,
     long? QueryMs = null,
     bool ProjectModelUnproven = false,
+    // Counted sites that the compiler could not bind to one symbol, so that they are only candidates.
+    int UnresolvedSites = 0,
+    // A counted site is in a project that was compiled without one of its dependencies, so that the
+    // real build can bind it to something else.
+    bool CountedWithoutDependency = false,
     // Compatibility field for the pre-v0.12.47 containment path. Production conversion scans now
     // enumerate compiler-bound implicit, explicit, and checked conversion operations directly;
     // the field remains so a deterministic legacy test seam can exercise partial-result shaping.
@@ -1039,7 +1045,7 @@ public sealed partial class SemanticService : IDisposable
 
             // Phase 1: load the owner closure and resolve, to learn the symbol name.
             deferredRetentionPending = true;
-            (SemanticSolutionLease? ownerLease, ISymbol? symbolA, string? owningProject,
+            (SemanticSolutionLease? ownerLease, ISymbol? symbolA, string? positionProject,
                 ClusterCoverage? ownerCoverage) ownerResult;
             using (SemanticPhaseEventSource.Log.Measure("ownerLoad", operationId))
             {
@@ -1049,7 +1055,7 @@ public sealed partial class SemanticService : IDisposable
                     declarationKeyHint: declarationKeyHint,
                     coldStartTiming: coldStartTiming).ConfigureAwait(false);
             }
-            var (ownerLease, symbolA, owningProject, ownerCoverage) = ownerResult;
+            var (ownerLease, symbolA, positionProject, ownerCoverage) = ownerResult;
             using var ownerOperation = ownerLease;
             clusterLoadInProgress = false; // candidate discovery is a query phase, not cold loading
             // Review q2 (progressive stamp): a deadline in the DISCOVERY window otherwise
@@ -1058,7 +1064,7 @@ public sealed partial class SemanticService : IDisposable
             clusterLoadMs = swPhase.ElapsedMilliseconds;
             clusterLoadProcessWideCpuMs =
                 SemanticProcessCpu.ElapsedMilliseconds(clusterLoadCpuStarted);
-            if (symbolA is null || owningProject is null)
+            if (symbolA is null || positionProject is null)
             {
                 string reason = SemanticCoverageReasons.FailedProjects(ownerCoverage)
                     ?? "symbol_not_resolved";
@@ -1069,6 +1075,7 @@ public sealed partial class SemanticService : IDisposable
                         clusterLoadMs, ownerBox.Stats)); // epuc.1 + epuc.4
                 return (null, reason);
             }
+            string owningProject = DeclaringProject(ownerLease!.Solution, symbolA, positionProject);
 
             // Classify from the already resolved owner symbol before scan planning. Conversion use
             // sites do not contain Roslyn's op_Implicit/op_Explicit metadata name, so every resolved
@@ -1114,7 +1121,7 @@ public sealed partial class SemanticService : IDisposable
             using (SemanticPhaseEventSource.Log.Measure("scanLoad", operationId))
             {
                 scanResult = await LoadScanSetAndResolveAsync(
-                    symbolA.Name, owningProject, path, line, column, nameHint, maxProjects,
+                    symbolA.Name, owningProject, positionProject, path, line, column, nameHint, maxProjects,
                     indexSnapshot.Queries, cts.Token, implementerSeeds,
                     statsBox: scanBox, includeGenerated: includeGenerated,
                     includeTests: includeTests,
@@ -1170,8 +1177,8 @@ public sealed partial class SemanticService : IDisposable
                 using (SemanticPhaseEventSource.Log.Measure("documentScope", operationId))
                 {
                     documentScope = await PlanReferenceDocumentScopeAsync(
-                        symbol, solution, queryStages.DocumentScope, cts.Token)
-                        .ConfigureAwait(false);
+                        symbol, solution, queryStages.DocumentScope, cts.Token,
+                        scanLease.SearchScope).ConfigureAwait(false);
                 }
             }
 
@@ -1187,7 +1194,7 @@ public sealed partial class SemanticService : IDisposable
                         queryStages.Path = "conversion_operations";
                         ConversionReferenceSearch conversionSearch =
                             await FindUserDefinedConversionReferencesAsync(
-                                (IMethodSymbol)symbol, solution,
+                                (IMethodSymbol)symbol, solution, scanLease.SearchScope,
                                 queryStages.DocumentScope, cts.Token,
                                 coldStartTiming).ConfigureAwait(false);
                         foundSites = conversionSearch.Sites;
@@ -1234,6 +1241,7 @@ public sealed partial class SemanticService : IDisposable
             // project was kept and the usage's project dropped).
             string declaringProject = symbol.ContainingAssembly?.Name ?? owningProject ?? "";
             int total = 0;
+            int unresolvedSites = 0;
             // Physical-site dedupe (field P1, 0.7.0): twin-declaration types can surface the SAME
             // usage site through more than one ReferencedSymbol entry — the canary returned
             // totalReferences 13 for 8 implementers with Interface.cs:11 twice INSIDE one group.
@@ -1320,6 +1328,9 @@ public sealed partial class SemanticService : IDisposable
                     if (usageKinds is not null && !usageKinds.Contains(kind)) continue;
                     if (!seenSites.Add((siteProject, relPath,
                             site.Location.SourceSpan.Start, kind))) continue;
+
+                    // An ambiguous cref is not an error in the real build either.
+                    if (site.Unresolved && kind != "xmldoc") unresolvedSites++;
 
                     // Commit counted state before retaining bounded sample metadata. Text is read
                     // only after the final deterministic set is known, so Roslyn enumeration order
@@ -1467,6 +1478,9 @@ public sealed partial class SemanticService : IDisposable
                 ClusterLoadMs: clusterLoadMs,
                 QueryMs: swPhase.ElapsedMilliseconds - clusterLoadMs,
                 ProjectModelUnproven: projectModelUnproven,
+                UnresolvedSites: unresolvedSites,
+                CountedWithoutDependency: groups.Keys.Any(project =>
+                    coverage.ProjectsMissingDependency?.Contains(project) == true),
                 ConversionUsageEnumerationIncomplete: conversionUsageEnumerationIncomplete,
                 ReferenceSamplesSelected: referenceSamplesSelected,
                 ReferenceSamplesReturned: referenceSamplesReturned,
@@ -1478,11 +1492,11 @@ public sealed partial class SemanticService : IDisposable
             bool outOfGraphCandidates = outOfGraph.Count > 0;
             bool incomplete = deadlineExhausted || unsupportedLanguageSkipped ||
                 candidateProjectsSkipped || failedLoads || coverageIncomplete ||
-                outOfGraphCandidates || projectModelUnproven ||
+                outOfGraphCandidates || projectModelUnproven || unresolvedSites > 0 ||
                 conversionUsageEnumerationIncomplete;
             string? telemetryReason = SemanticCoverageReasons.Primary(coverage,
                     deadlineExhausted, candidateProjectsSkipped, outOfGraphCandidates,
-                    projectModelUnproven)
+                    projectModelUnproven, unresolvedSites > 0)
                 ?? (conversionUsageEnumerationIncomplete
                     ? "conversion_usage_enumeration_gap"
                     : null);
@@ -1584,7 +1598,7 @@ public sealed partial class SemanticService : IDisposable
             }
 
             deferredRetentionPending = true;
-            var (ownerLease, symbolA, owningProject, ownerCoverage) = await LoadOwnerAndResolveAsync(
+            var (ownerLease, symbolA, positionProject, ownerCoverage) = await LoadOwnerAndResolveAsync(
                 path, line, column, nameHint, cts.Token, indexSnapshot.Queries, arityHint,
                 statsBox: ownerBox, deferRetentionEviction: true,
                 coldStartTiming: coldStartTiming)
@@ -1592,7 +1606,7 @@ public sealed partial class SemanticService : IDisposable
             using var ownerOperation = ownerLease;
             clusterLoadInProgress = false;
             clusterLoadMs = swPhase.ElapsedMilliseconds; // review q2: progressive stamp (see references)
-            if (symbolA is null || owningProject is null)
+            if (symbolA is null || positionProject is null)
             {
                 string reason = SemanticCoverageReasons.FailedProjects(ownerCoverage)
                     ?? "symbol_not_resolved";
@@ -1601,6 +1615,7 @@ public sealed partial class SemanticService : IDisposable
                         clusterLoadMs, ownerBox.Stats)); // epuc.1
                 return (null, reason);
             }
+            string owningProject = DeclaringProject(ownerLease!.Solution, symbolA, positionProject);
 
             // Seed the scan-set with the projects that syntactically implement/derive the type.
             // jj1q upgraded this from level-1 base-list matches to the TRANSITIVE closure's
@@ -1657,7 +1672,7 @@ public sealed partial class SemanticService : IDisposable
             TestOnlyPhaseHook?.Invoke("beforeScanSetLoad");
             var (scanLease, symbol, coverage, skipped, _, potentialAccessingProjects) =
                 await LoadScanSetAndResolveAsync(
-                symbolA.Name, owningProject, path, line, column, nameHint, maxProjects,
+                symbolA.Name, owningProject, positionProject, path, line, column, nameHint, maxProjects,
                 indexSnapshot.Queries, cts.Token, implementerSeeds, arityHint,
                 statsBox: scanBox, planStatsBox: planning.ScanSet,
                 coldStartTiming: coldStartTiming).ConfigureAwait(false);
@@ -1696,7 +1711,7 @@ public sealed partial class SemanticService : IDisposable
                     if (typeClosure is not null && !closureCapped)
                     {
                         var verification = await VerifyClosureImplementersAsync(
-                            targetType, solution, typeClosure,
+                            targetType, solution, scanLease.SearchScope, typeClosure,
                             impl => results.Add(new SemanticImplementation(
                                 Describe(impl), DerivationVia(impl, targetType))),
                             cts.Token, coldStartTiming).ConfigureAwait(false);
@@ -1722,13 +1737,13 @@ public sealed partial class SemanticService : IDisposable
                         // closure must not ship as an exact answer.
                         if (targetType.TypeKind == TypeKind.Interface)
                         {
-                            var impls = await SymbolFinder.FindImplementationsAsync(targetType, solution, cancellationToken: cts.Token).ConfigureAwait(false);
+                            var impls = await SymbolFinder.FindImplementationsAsync(targetType, solution, projects: scanLease.SearchScope, cancellationToken: cts.Token).ConfigureAwait(false);
                             foreach (var impl in impls)
                                 results.Add(new SemanticImplementation(Describe(impl), DerivationVia(impl, targetType)));
                         }
                         else
                         {
-                            var derived = await SymbolFinder.FindDerivedClassesAsync(targetType, solution, cancellationToken: cts.Token).ConfigureAwait(false);
+                            var derived = await SymbolFinder.FindDerivedClassesAsync(targetType, solution, projects: scanLease.SearchScope, cancellationToken: cts.Token).ConfigureAwait(false);
                             foreach (var d in derived)
                                 results.Add(new SemanticImplementation(Describe(d), DerivationVia(d, targetType)));
                         }
@@ -1737,9 +1752,9 @@ public sealed partial class SemanticService : IDisposable
                 }
                 else
                 {
-                    var impls = await SymbolFinder.FindImplementationsAsync(symbol, solution, cancellationToken: cts.Token).ConfigureAwait(false);
+                    var impls = await SymbolFinder.FindImplementationsAsync(symbol, solution, scanLease.SearchScope, cts.Token).ConfigureAwait(false);
                     results.AddRange(impls.Select(s => new SemanticImplementation(Describe(s), null)));
-                    var overrides = await SymbolFinder.FindOverridesAsync(symbol, solution, cancellationToken: cts.Token).ConfigureAwait(false);
+                    var overrides = await SymbolFinder.FindOverridesAsync(symbol, solution, scanLease.SearchScope, cts.Token).ConfigureAwait(false);
                     results.AddRange(overrides.Select(s => new SemanticImplementation(Describe(s), null)));
                 }
             }
@@ -1875,6 +1890,13 @@ public sealed partial class SemanticService : IDisposable
             throw;
         }
     }
+
+    /// <summary>The project whose source declares the symbol, or the project of the asked position
+    /// when no source of the solution does.</summary>
+    private static string DeclaringProject(Solution solution, ISymbol symbol, string positionProject) =>
+        symbol is not INamespaceSymbol && symbol.DeclaringSyntaxReferences.FirstOrDefault() is { } declaration
+            ? solution.GetDocument(declaration.SyntaxTree)?.Project.Name ?? positionProject
+            : positionProject;
 
     private static string[] UnambiguousDeclarationProjects(IndexQueries queries,
         string? nameHint, int? arityHint, string owningProject)
@@ -2035,7 +2057,7 @@ public sealed partial class SemanticService : IDisposable
     }
 
     private sealed record SemanticReferenceSite(
-        Document Document, Location Location, string? Kind = null);
+        Document Document, Location Location, string? Kind = null, bool Unresolved = false);
 
     private sealed record ConversionReferenceSearch(
         List<SemanticReferenceSite> Sites, bool DeadlineExhausted);
@@ -2047,9 +2069,15 @@ public sealed partial class SemanticService : IDisposable
         {
             stats.ReferencedSymbols++;
             foreach (ReferenceLocation location in referenced.Locations)
-                yield return new SemanticReferenceSite(location.Document, location.Location);
+                yield return new SemanticReferenceSite(location.Document, location.Location,
+                    Unresolved: IsUnresolved(location.CandidateReason));
         }
     }
+
+    /// <summary>Whether the compiler names a symbol only as a candidate. A method group in nameof is
+    /// not such a case: it means every overload.</summary>
+    private static bool IsUnresolved(CandidateReason reason) =>
+        reason is not (CandidateReason.None or CandidateReason.MemberGroup);
 
     /// <summary>
     /// Enumerates compiler-bound source sites that select one exact user-defined conversion
@@ -2060,7 +2088,7 @@ public sealed partial class SemanticService : IDisposable
     /// </summary>
     private async Task<ConversionReferenceSearch>
         FindUserDefinedConversionReferencesAsync(
-            IMethodSymbol target, Solution solution,
+            IMethodSymbol target, Solution solution, IImmutableSet<Project>? searchScope,
             ReferenceDocumentScopeStatsBox documentScopeStats,
             CancellationToken cancellationToken,
             SemanticColdStartTimingBox? coldStartTiming = null)
@@ -2068,7 +2096,7 @@ public sealed partial class SemanticService : IDisposable
         long scopeStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         var documents = new List<Document>();
         int csharpProjects = 0;
-        foreach (Project project in solution.Projects)
+        foreach (Project project in searchScope ?? solution.Projects)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (project.Language != LanguageNames.CSharp) continue;
@@ -2612,11 +2640,15 @@ public sealed partial class SemanticService : IDisposable
     /// dependent scan set and re-resolves the symbol IN the loaded snapshot. The returned
     /// symbol and solution are one consistent snapshot for SymbolFinder.
     /// </summary>
+    /// <param name="owningProject">The project that declares the symbol. Only its dependents can use
+    /// the symbol.</param>
+    /// <param name="positionProject">The project of the file that the caller asked from, which is
+    /// another one when the caller asked from a use.</param>
     private async Task<(SemanticSolutionLease Lease, ISymbol? Symbol, ClusterCoverage Coverage,
         List<string> Skipped, List<string> OutOfGraph,
         List<string> PotentialAccessingProjects)> LoadScanSetAndResolveAsync(
-        string symbolName, string owningProject, string path, int line, int? column, string? nameHint,
-        int maxProjects, IndexQueries q, CancellationToken ct,
+        string symbolName, string owningProject, string positionProject, string path, int line,
+        int? column, string? nameHint, int maxProjects, IndexQueries q, CancellationToken ct,
         IReadOnlyList<string>? prioritySeeds = null, int? arityHint = null,
         SemanticWorkspace.LoadStatsBox? statsBox = null,
         bool includeGenerated = true, bool includeTests = true,
@@ -2761,7 +2793,9 @@ public sealed partial class SemanticService : IDisposable
             long dependencyStarted = capturePlan ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             try
             {
-                scanSet = q.DependencyClosure(new[] { owningProject });
+                // A searched project binds its code only together with its own dependencies.
+                scanSet = q.DependencyClosure(
+                    potentialAccessingProjects.Append(owningProject).Append(positionProject), ct);
             }
             finally
             {
@@ -2771,7 +2805,6 @@ public sealed partial class SemanticService : IDisposable
                         System.Diagnostics.Stopwatch.GetTimestamp() - dependencyStarted;
                 }
             }
-            foreach (var p in potentialAccessingProjects) scanSet.Add(p);
             selectedProjectCount = potentialAccessingProjects.Count;
             // The owning project's mandatory dependency closure is loaded regardless of the
             // optional candidate budget. Report only relevant projects absent from the FINAL scan
@@ -2810,6 +2843,20 @@ public sealed partial class SemanticService : IDisposable
         {
             Solution solution = lease.Solution;
             ClusterCoverage coverage = lease.Coverage;
+            if (coverage.UnprovenFriendAssemblyProjects is { Count: > 1 } unprovenFriends)
+            {
+                // A response names only the first few. Those that decide about the answer go first:
+                // the declaring project, then the projects whose code was a candidate.
+                var candidates = potentialAccessingProjects.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                coverage = coverage with
+                {
+                    UnprovenFriendAssemblyProjects = unprovenFriends
+                        .OrderByDescending(project => project.Equals(owningProject,
+                            StringComparison.OrdinalIgnoreCase))
+                        .ThenByDescending(candidates.Contains)
+                        .ToList(),
+                };
+            }
             if (unsupportedCandidatePaths.Count > 0)
             {
                 coverage = coverage with
@@ -2822,10 +2869,10 @@ public sealed partial class SemanticService : IDisposable
                 };
             }
             // `outOfGraph` is coverage evidence, not merely topology trivia: callers use it to
-            // decide whether the reference census is a lower bound. Loading one chosen project can
-            // pull in additional dependencies that were not explicit members of `scanSet`, so filter
-            // against the actual Roslyn solution rather than the requested names.
-            var loadedProjectNames = solution.Projects
+            // decide whether the reference census is a lower bound. A candidate without a graph path
+            // can still be searched as a dependency of another one, so filter against the projects
+            // that were really searched.
+            var loadedProjectNames = (lease.SearchScope ?? solution.Projects)
                 .Select(project => project.Name)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             outOfGraph.RemoveAll(project =>
@@ -2835,10 +2882,12 @@ public sealed partial class SemanticService : IDisposable
                 return true;
             });
             var symbol = await ResolveInSolutionAsync(
-                solution, owningProject, WorkspacePaths.Normalize(path), line, column, nameHint, ct,
+                solution, positionProject, WorkspacePaths.Normalize(path), line, column, nameHint, ct,
                 arityHint, declarationKeyHint, coldStartTiming).ConfigureAwait(false);
+            // The project of the question is searched even when the budget leaves it out.
             return (lease, symbol, coverage, skipped, outOfGraph,
-                potentialAccessingProjects);
+                [.. potentialAccessingProjects.Union([positionProject],
+                    StringComparer.OrdinalIgnoreCase)]);
         }
         catch
         {
@@ -2979,7 +3028,7 @@ public sealed partial class SemanticService : IDisposable
 
     private async Task<ClosureVerificationResult>
         VerifyClosureImplementersAsync(INamedTypeSymbol target, Solution solution,
-            IReadOnlyList<SymbolHit> closure, Action<INamedTypeSymbol> onVerified,
+            IImmutableSet<Project>? searchScope, IReadOnlyList<SymbolHit> closure, Action<INamedTypeSymbol> onVerified,
             CancellationToken ct,
             SemanticColdStartTimingBox? coldStartTiming = null)
     {
@@ -2987,11 +3036,11 @@ public sealed partial class SemanticService : IDisposable
         string targetId = target.OriginalDefinition.GetDocumentationCommentId()
             ?? target.OriginalDefinition.ToDisplayString();
         // HOP-LOCAL verification (deep-chain fixture): a candidate's AllInterfaces binds in
-        // ITS OWN compilation, and workspace wiring is depth-1 - four projects down, the
-        // chain's middle types are unresolvable and AllInterfaces silently severs (the old
-        // exhaustive walk had the same blindness). Instead, each candidate only needs its
-        // DIRECT bases - always resolvable via the direct project reference - checked against
-        // the already-verified set. The closure arrives in BFS order from the target, so
+        // ITS OWN compilation, and a legacy project is compiled only against what it references
+        // itself - four projects down, the chain's middle types are unresolvable and AllInterfaces
+        // silently severs (the old exhaustive walk had the same blindness). Instead, each candidate
+        // only needs its DIRECT bases - always resolvable via the direct project reference - checked
+        // against the already-verified set. The closure arrives in BFS order from the target, so
         // parents verify before children; interface hops verify (join the set) but are not
         // emitted (parity with FindImplementationsAsync's output shape).
         var verifiedIds = new HashSet<string>(StringComparer.Ordinal) { targetId };
@@ -3014,9 +3063,9 @@ public sealed partial class SemanticService : IDisposable
                 hit.FilePath.Replace('/', Path.DirectorySeparatorChar));
             foreach (var docId in solution.GetDocumentIdsWithFilePath(full))
             {
-                documentCandidates++;
                 var document = solution.GetDocument(docId);
-                if (document is null) continue;
+                if (document is null || searchScope?.Contains(document.Project) == false) continue;
+                documentCandidates++;
                 var root = await document.GetSyntaxRootAsync(ct).ConfigureAwait(false);
                 long compilationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 coldStartTiming?.EnterCompilation();
@@ -3120,7 +3169,7 @@ public sealed partial class SemanticService : IDisposable
 
     /// <summary>The candidate's DIRECT bases only - its immediate BaseType and its
     /// syntactically declared interfaces. Direct bases always resolve (the direct project
-    /// reference is wired); anything deeper may not (depth-1 wiring), which is exactly why
+    /// reference is wired); anything deeper may not in a legacy project, which is exactly why
     /// verification hops one level at a time against the verified set.</summary>
     private static IEnumerable<string> DirectBaseIds(INamedTypeSymbol candidate)
     {

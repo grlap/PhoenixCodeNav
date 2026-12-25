@@ -10,8 +10,8 @@ public sealed record ClusterCoverage(
     List<string> SkippedProjects,
     List<string> FailedProjects,
     bool FrameworkRefsAvailable,
-    // Field 0.7.0 ("coverage 1/1 but 8 hits from 8 projects"): SymbolFinder scans the WHOLE
-    // solution, including projects resident from earlier calls — this makes that visible.
+    // Every project in the workspace, including those that only earlier calls requested. They stay
+    // loaded for later calls and do not take part in the answer.
     int SolutionProjects = 0,
     // Projects whose locally modeled InternalsVisibleTo attributes can be changed by imported
     // MSBuild authority. Friend-only relationships involving these projects are candidates, not
@@ -29,13 +29,21 @@ public sealed record ClusterCoverage(
     IReadOnlyList<string>? FrameworkRefsSources = null,
     // Projects whose framework references, language version or global usings are not proven to
     // match their real build, with one stable cause each. Bindings in them can be wrong or missing.
-    IReadOnlyDictionary<string, string>? UnprovenCompilerInputs = null);
+    IReadOnlyDictionary<string, string>? UnprovenCompilerInputs = null,
+    // Projects compiled without a project that they depend on, directly or through another one. A
+    // use in them can bind to something else than in the real build.
+    IReadOnlySet<string>? ProjectsMissingDependency = null);
 
 /// <summary>Stable one-cause classification shared by semantic telemetry and MCP envelopes.
 /// Keeping this in Core prevents each protocol shaper from inventing a different token for the
 /// same incomplete compiler scan.</summary>
 public static class SemanticCoverageReasons
 {
+    /// <summary>The answer contains a site that names the symbol, but that the compiler could not
+    /// bind to one symbol: the arguments fit no overload, several declarations fit equally well, or
+    /// the call is bound at run time.</summary>
+    public const string UnresolvedSites = "unresolved_reference_sites";
+
     public static string? FailedProjects(ClusterCoverage? coverage)
         => coverage is { FailedProjects.Count: > 0 } ? "project_load_failed" : null;
 
@@ -44,7 +52,8 @@ public static class SemanticCoverageReasons
         bool deadlineExhausted = false,
         bool candidateProjectsSkipped = false,
         bool outOfGraphCandidates = false,
-        bool projectModelUnproven = false)
+        bool projectModelUnproven = false,
+        bool unresolvedSites = false)
     {
         if (deadlineExhausted) return "semantic_timeout";
         if (coverage is { SkippedProjects.Count: > 0 })
@@ -54,7 +63,8 @@ public static class SemanticCoverageReasons
         if (coverage is not null && coverage.LoadedProjects < coverage.RequestedProjects)
             return "project_coverage_incomplete";
         if (outOfGraphCandidates) return "out_of_graph_candidates";
-        return projectModelUnproven ? "project_model_unproven" : null;
+        if (projectModelUnproven) return "project_model_unproven";
+        return unresolvedSites ? UnresolvedSites : null;
     }
 
     /// <summary>Partiality for a declaration already resolved by the C# compiler. Unsupported
@@ -114,9 +124,10 @@ public sealed partial class SemanticWorkspace : IDisposable
         public required int ResolvedPackageDllCount { get; init; }
         public long LastUse { get; set; }
         public ProjectResources? Resources { get; init; }
+        public IReadOnlyList<MetadataReference> FrameworkReferences { get; init; } = [];
         public IReadOnlyList<PreparedMetadataCandidate> MetadataCandidates { get; init; } = [];
-        public IReadOnlySet<string> PhysicalReferenceNames { get; init; } =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // What the index said about its references when the project was last requested.
+        public CSharpReferenceNode References { get; set; } = CSharpReferenceNode.None;
     }
 
     private static readonly CSharpCompilationOptions CompilationOptions =
@@ -196,10 +207,9 @@ public sealed partial class SemanticWorkspace : IDisposable
     }
 
     /// <summary>
-    /// Ensures the given projects (dependency closures must already be included by the
-    /// caller for full-fidelity targets) are loaded; returns an operation-scoped solution lease.
-    /// Load order is topological (dependencies first); references to projects outside
-    /// the requested set are skipped (navigation-grade holes).
+    /// Ensures the given projects are loaded; returns an operation-scoped solution lease. The
+    /// caller includes the dependencies of every project whose code it is going to bind: a missing
+    /// one makes calls disappear or bind to another overload, without any sign in the answer.
     /// </summary>
     public Task<SemanticSolutionLease> EnsureLoadedAsync(
         IReadOnlyCollection<string> projectNames, CancellationToken ct,
@@ -241,67 +251,6 @@ public sealed partial class SemanticWorkspace : IDisposable
     }
 
     private static double ToMs(long ticks) => ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-
-    /// <summary>True when <paramref name="from"/> reaches <paramref name="target"/> over the
-    /// solution's recorded ProjectReferences. A dangling id (a project removed for reload) has no
-    /// Project node to walk THROUGH, but references pointing AT it are still recorded on its
-    /// dependents — which is exactly what makes the reload case detectable: while B is removed,
-    /// A's reference to B's reused id keeps A→B visible, so B's reload sees that wiring B→A
-    /// would complete A→B→A and skips it.</summary>
-    private static bool ReachesId(Solution solution, ProjectId from, ProjectId target)
-    {
-        if (from == target) return true;
-        var seen = new HashSet<ProjectId>();
-        var stack = new Stack<ProjectId>();
-        stack.Push(from);
-        while (stack.Count > 0)
-        {
-            var cur = stack.Pop();
-            if (cur == target) return true;
-            if (!seen.Add(cur)) continue;
-            var p = solution.GetProject(cur);
-            if (p is null) continue; // dangling (removed-for-reload) — no outgoing edges to walk
-            // AllProjectReferences, NOT ProjectReferences: the latter is FILTERED to projects
-            // currently present in the solution, so during a reload's removal window a dependent's
-            // recorded reference to the removed id is invisible — which is precisely the moment
-            // this walk must see it (diagnosed via wiring telemetry: the filtered walk let the
-            // reload wire the back edge and complete the cycle the guard exists to prevent).
-            foreach (var r in p.AllProjectReferences) stack.Push(r.ProjectId);
-        }
-        return false;
-    }
-
-    private static List<string> TopoOrder(List<string> names,
-        IReadOnlyCollection<SemanticProjectEdge> edges)
-    {
-        // Order by dependency depth so referenced projects load before referencing ones.
-        var set = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
-        var depth = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        Dictionary<string, List<SemanticProjectEdge>> edgesByProject = edges
-            .GroupBy(edge => edge.FromProject, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.ToList(),
-                StringComparer.OrdinalIgnoreCase);
-
-        int Depth(string n, int guard)
-        {
-            if (guard > 64) return 0;
-            if (depth.TryGetValue(n, out int d)) return d;
-            depth[n] = 0; // cycle guard
-            int max = 0;
-            foreach (SemanticProjectEdge e in edgesByProject.GetValueOrDefault(n) ?? [])
-            {
-                if (e.ToLanguage.Equals("cs", StringComparison.OrdinalIgnoreCase) &&
-                    set.Contains(e.ToProject))
-                {
-                    max = Math.Max(max, Depth(e.ToProject, guard + 1) + 1);
-                }
-            }
-            depth[n] = max;
-            return max;
-        }
-
-        return names.OrderBy(n => Depth(n, 0)).ThenBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
-    }
 
     private readonly record struct RetentionEviction(
         int ResidentProjects,

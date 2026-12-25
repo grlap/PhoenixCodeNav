@@ -92,6 +92,9 @@ A transport-successful response can still contain a structured domain error. Ins
   projects whose `InternalsVisibleTo` grants are unproven. For projects on the .NET Framework
   references (`frameworkRefsSource`), global usings that come from an import Phoenix does not read
   are not reported, so confirm a surprising zero there with a text search.
+- C# `partialReason: unresolved_reference_sites` means that the compiler found possible uses but did
+  not choose one symbol for them, for example because an argument is `dynamic`. These sites are in the
+  answer; read them before you count them as uses.
 - F# `.fs` and `.fsi` files support indexed declarations, outlines, position-based
   `symbol_at`, definitions through the selected root's F# `ProjectReference` closure under the
   evaluated MSBuild transitivity and bounded child-TFM policies, and compiler-bound references plus

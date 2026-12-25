@@ -9,7 +9,7 @@
     "resolvedPackageDllCount": 0
   },
   "countsProvenance": "fresh_normal_mcp_startup_friend_assembly_authority_correction_with_exact_public_method_canary",
-  "countsProvenanceDetail": "Pinned inputs are parent gitlink and checkout commit e7680f251b8fc52a0ba7108906c0e40ff3263a32, Microsoft.NETFramework.ReferenceAssemblies.net472 1.0.3 copied from the normal solution restore into the exact gate fixture, and a verified-empty per-run NUGET_PACKAGES root. The gate requires database-absent startupBuildReason startup_missing, semantic frameworkRefsAvailable true, frameworkRefsSource equal to the exact gate fixture, and resolvedPackageDllCount 0. Under those inputs it expects 47 compiler-bound ICompilationFactoryService references across 7 projects. Coverage reports six unproven friend-assembly projects, so references, implementations, and type_hierarchy remain indexed/project_model_unproven rather than claiming complete project-model authority. The public GetOpenDocumentIds canary independently proves exact non-partial references with 9 sites across 4 projects and returned sample order. Fresh isolated indexes are created every run without restoring the external checkout, repairing a prior index, or changing this baseline automatically.",
+  "countsProvenanceDetail": "Pinned inputs are parent gitlink and checkout commit e7680f251b8fc52a0ba7108906c0e40ff3263a32, Microsoft.NETFramework.ReferenceAssemblies.net472 1.0.3 copied from the normal solution restore into the exact gate fixture, and a verified-empty per-run NUGET_PACKAGES root. The gate requires database-absent startupBuildReason startup_missing, semantic frameworkRefsAvailable true, frameworkRefsSource equal to the exact gate fixture, and resolvedPackageDllCount 0. Under those inputs it expects 47 compiler-bound ICompilationFactoryService references across 7 projects. Coverage names eight unproven friend-assembly projects, those whose code was searched before their dependencies, so references, implementations, and type_hierarchy remain indexed/project_model_unproven rather than claiming complete project-model authority. The public GetOpenDocumentIds canary independently proves exact non-partial references with 22 sites across 5 projects and returned sample order. These are all C# calls in the checkout; the 13 sites in Microsoft.CodeAnalysis.CSharp.EditorFeatures.UnitTests bind only when the projects that declare the test workspace types are loaded with it. Fresh isolated indexes are created every run without restoring the external checkout, repairing a prior index, or changing this baseline automatically.",
   "counts": {
     "projects": 351,
     "solutions": 38,
@@ -29,6 +29,8 @@
     "friendRelationshipPartialReason": "project_model_unproven",
     "referencesUnprovenFriendAssemblyProjects": [
       "Microsoft.CodeAnalysis",
+      "Microsoft.CodeAnalysis.CSharp",
+      "Microsoft.CodeAnalysis.CSharp.EditorFeatures",
       "Microsoft.CodeAnalysis.CSharp.Workspaces",
       "Microsoft.CodeAnalysis.EditorFeatures.UnitTests",
       "Microsoft.CodeAnalysis.Features",
@@ -37,6 +39,8 @@
     ],
     "implementationsUnprovenFriendAssemblyProjects": [
       "Microsoft.CodeAnalysis",
+      "Microsoft.CodeAnalysis.CSharp",
+      "Microsoft.CodeAnalysis.CSharp.EditorFeatures",
       "Microsoft.CodeAnalysis.CSharp.Workspaces",
       "Microsoft.CodeAnalysis.EditorFeatures.UnitTests",
       "Microsoft.CodeAnalysis.Features",
@@ -45,6 +49,8 @@
     ],
     "typeHierarchyUnprovenFriendAssemblyProjects": [
       "Microsoft.CodeAnalysis",
+      "Microsoft.CodeAnalysis.CSharp",
+      "Microsoft.CodeAnalysis.CSharp.EditorFeatures",
       "Microsoft.CodeAnalysis.CSharp.Workspaces",
       "Microsoft.CodeAnalysis.EditorFeatures.UnitTests",
       "Microsoft.CodeAnalysis.Features",
@@ -83,10 +89,18 @@
     "line": 191,
     "container": "Workspace",
     "documentationCommentId": "M:Microsoft.CodeAnalysis.Workspace.GetOpenDocumentIds(Microsoft.CodeAnalysis.ProjectId)",
-    "referenceCount": 9,
-    "referenceProjects": 4,
+    "referenceCount": 22,
+    "referenceProjects": 5,
     "samplesPerGroup": 2,
     "groups": [
+      {
+        "project": "Microsoft.CodeAnalysis.CSharp.EditorFeatures.UnitTests",
+        "count": 13,
+        "samples": [
+          "src/EditorFeatures/CSharpTest/ChangeSignature/RemoveParametersTests.cs|378|call",
+          "src/EditorFeatures/CSharpTest/EncapsulateField/EncapsulateFieldCommandHandlerTests.cs|201|call"
+        ]
+      },
       {
         "project": "Microsoft.CodeAnalysis.EditorFeatures",
         "count": 4,

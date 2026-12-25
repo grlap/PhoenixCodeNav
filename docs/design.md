@@ -88,13 +88,65 @@ Some gaps have no cause yet:
 - Packages that Phoenix does not resolve, transitive ones included.
 - Preprocessor symbols. Phoenix parses C# without any, so code inside `#if` is read as if no symbol
   were defined.
-- Dependencies of a searched project that the query did not load.
+- What a project file does to stop references from being passed on: `PrivateAssets`,
+  `ExcludeAssets`, `IncludeAssets`, `ReferenceOutputAssembly` and `DisableTransitiveProjectReferences`.
+  Phoenix then compiles the project against more projects than its build does.
+- Sources that a project takes from an imported `.projitems` file, a `Directory.Build` file or a
+  generator. Uses in them are missing from the answer. If a project has no other source, a search
+  does not even consider it as a consumer.
+- References to projects that are not in the index, such as Visual Basic projects or projects outside
+  the workspace. Phoenix compiles the consumer without them.
+- A use that the compiler cannot bind to anything, and a target-typed `new(...)` for which it cannot
+  choose a constructor. They are missing from the answer.
 - Projects that name a type only through an alias declared in a `Using` item. A search for the type
   does not consider them.
 - On the net472 set, what an unread import or an unknown SDK could change: it could add usings or
   replace a target framework that was assigned before the import. Only undecidable declarations in
   the files that Phoenix reads are reported there. The strict rule would leave no exact answer in a
   repository that takes its build from an external SDK, such as Roslyn.
+
+## Which projects a C# project is compiled against (v0.12.116)
+
+A search loads the projects that can use the symbol together with everything that those projects
+reference, directly or through others. Without the last part, a call through a type that comes from
+a missing project does not bind, and the answer would lack it without a sign.
+
+Each project is compiled against the projects that its own build gives it:
+
+| Project file | Is compiled against |
+|---|---|
+| Legacy | What it references itself |
+| SDK-style | What it references itself, and what its project references pass on |
+
+A project passes on its project references. It does not pass on a project whose output it references
+as an assembly (`Reference` with a `HintPath`). Project files with the same assembly name share one
+compilation, so their references are merged. If the merged references form a cycle, Phoenix leaves
+out the reference that closes it; the choice depends only on the projects that form the cycle. A
+use that binds only through that reference is missing from the answer.
+
+Phoenix does not load a project for which the index has no source. The project may only collect
+references, but its source may also come from an imported `.projitems` file, a `Directory.Build`
+file or a generator, and Phoenix cannot tell. If a project that the search loads depends on it, it
+appears in `coverage.failedProjects` with the cause `csharp_semantic_source_not_indexed`, and the
+answer is not exact. It still passes its references on, and a consumer that references its built
+assembly keeps that assembly.
+
+Without one of its dependencies, a project can bind a call to another overload than its real build
+does. If a counted use is in such a project, `references` does not call the total a lower bound.
+
+The result does not depend on what earlier calls loaded, and a project whose references are already
+right keeps its compilation.
+
+The projects that can use a symbol are those that reach the project that declares it. This also holds
+when the question comes from a use in another project.
+
+The workspace keeps the projects of earlier calls, but a search reads only the projects that its own
+call requested. Only those were compared with the index, so a use in any other project may no longer
+exist.
+
+The compiler can find a site without choosing one symbol for it, for example when an argument is
+`dynamic` or an overload does not match. Phoenix counts such a site, but the answer has `indexed`
+confidence and `partialReason: unresolved_reference_sites`.
 
 ## Async failure boundaries (v0.12.111)
 
@@ -1181,11 +1233,12 @@ Version 0.12.9 replaces that path with a two-phase loader:
    produce a `PreparedSemanticProject`. Preparation may create or reuse immutable metadata
    reference objects, but it does not finalize the project's metadata-reference list.
    `PreparedSemanticProject` retains only caller-independent compiler inputs plus binary
-   candidates. Durable named project-edge intent is retained with the resident project;
+   candidates. The declared references are retained with the resident project;
    operation-specific `ensureReferenceTo` intent remains only on each caller's plan. Commit
-   reconstructs references from those two sources instead of inheriting the previous solution's
-   edges, so concurrent searches can share capture without leaking one caller's wiring into the
-   next. Position-based definition resolution supplies its own operation edge only when the index
+   computes the references of the requested projects from those two sources instead of inheriting
+   the previous solution's edges, so concurrent searches can share capture without leaking one
+   caller's wiring into the next. `ensureReferenceTo` recovers a consumer that reaches the declaring
+   project in the graph but whose own reference to it the index does not know. Position-based definition resolution supplies its own operation edge only when the index
    proves one bounded, unambiguous C# declaration project; it does not depend on a prior scan's
    transient edge. Preparation must not read or mutate
    `AdhocWorkspace`, `_loaded`, the LRU counters, or SQLite. The coordinator prefetches project
@@ -1195,12 +1248,13 @@ Version 0.12.9 replaces that path with a two-phase loader:
    so prepared references name stable ids rather than depending on completion order.
 2. **Commit prepared projects deterministically.** Acquire the workspace-mutation gate only after
    preparation completes. Revalidate the planned index epoch/fingerprints, then add the successful
-   prepared projects and wire their references in the original topological order. Every resident
-   reverse consumer is rewired in place when its physical dependency is reloaded, recovers from an
-   earlier preparation failure, or fails after previously loading, even when that consumer was not
-   requested by the current operation. Requested warm consumers are also rebuilt whenever their
-   desired operation-specific edge set changes: newly requested edges are added and edges retained
-   from a prior caller are removed, including strict-subset and empty successor calls. Only
+   prepared projects and wire their references, dependencies first. Every loaded project whose
+   current references differ from the computed ones is rewired in place; the others keep their
+   compilations. A resident consumer that this operation did not request keeps its references and
+   regains a declared one when that dependency is reloaded or recovers from an earlier preparation
+   failure. Requested consumers get exactly the computed set: newly requested edges are added and
+   edges retained from a prior caller are removed, including strict-subset and empty successor
+   calls. Only
    after the successfully committed dependencies and cycle-safe wired edges are known does commit
    finalize metadata references: a valid HintPath/assembly candidate is suppressed only when its
    source project edge was actually wired, and is restored if that source edge later cannot be

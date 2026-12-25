@@ -128,9 +128,11 @@ public sealed partial class SemanticService
 
     internal async Task<ReferenceDocumentScope> PlanReferenceDocumentScopeAsync(
         ISymbol symbol, Solution solution, ReferenceDocumentScopeStatsBox statsBox,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IImmutableSet<Project>? searchScope = null)
     {
         ArgumentNullException.ThrowIfNull(statsBox);
+        IReadOnlyCollection<Project> projects =
+            searchScope is null ? [.. solution.Projects] : searchScope;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         int? observedSolutionDocuments = null;
         int? observedCandidateDocuments = null;
@@ -159,7 +161,9 @@ public sealed partial class SemanticService
                 AliasWidenedProjects: aliasWidenedProjects,
                 TransformedIncludedDocuments: transformedIncludedDocuments);
             statsBox.Stats = stats;
-            return new ReferenceDocumentScope(null, stats);
+            return new ReferenceDocumentScope(searchScope is null
+                ? null
+                : projects.SelectMany(project => project.Documents).ToImmutableHashSet(), stats);
         }
 
         if (TestOnlyForceFullSolutionReferences)
@@ -170,7 +174,9 @@ public sealed partial class SemanticService
                 out ImmutableArray<string> candidateNames))
             return Full("ineligible_kind");
 
-        string cacheKey = string.Join("\u001f", candidateNames.Order(StringComparer.Ordinal));
+        string cacheKey = string.Join("\u001f", candidateNames.Order(StringComparer.Ordinal)
+            .Concat((searchScope ?? []).Select(project => project.Id.Id.ToString())
+                .Order(StringComparer.Ordinal)));
         ReferenceDocumentScopeCache solutionCache =
             _referenceDocumentScopeCache.GetValue(solution, static _ => new());
         if (solutionCache.TryGet(cacheKey, out ReferenceDocumentScope cached))
@@ -184,14 +190,14 @@ public sealed partial class SemanticService
             return cached with { Stats = cachedStats };
         }
 
-        if (solution.Projects.Any(project => project.Language != LanguageNames.CSharp))
+        if (projects.Any(project => project.Language != LanguageNames.CSharp))
             return Full("unsupported_language");
 
         try
         {
             var allDocuments = ImmutableArray.CreateBuilder<Document>();
             var projectDocuments = new Dictionary<ProjectId, ImmutableArray<Document>>();
-            foreach (Project project in solution.Projects)
+            foreach (Project project in projects)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var documents = ImmutableArray.CreateBuilder<Document>();

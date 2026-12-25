@@ -319,6 +319,11 @@ is the document-narrowing authority. The planner retains every document containi
 identifier-bounded candidate name or a conservative Roslyn `ValueText` transformation hazard,
 scans source-generated documents, and widens a whole project when a candidate document declares a global using alias. Unsafe symbol
 kinds and every uncertain/error case silently retain the existing full-solution search.
+Since v0.12.116 a search reads only the projects that its own call requested, and `documentScope`
+describes those projects alone. `fullSolution` means every document of the requested projects, and
+`solutionDocuments` counts these documents. Projects that an earlier call left in the workspace are
+in neither.
+
 `documentScope` makes both the exclusion ratio and the fallback reason visible without exposing
 names, text, or paths. `scopedProjects` is the number of Roslyn projects containing the final
 document set; `documentsInScopedProjects` is the complete regular-plus-generated document census

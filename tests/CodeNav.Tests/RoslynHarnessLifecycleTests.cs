@@ -147,7 +147,7 @@ public sealed class RoslynHarnessLifecycleTests : IDisposable
             fixture.GetProperty("countsProvenanceDetail").GetString());
         Assert.DoesNotContain("disproves",
             fixture.GetProperty("countsProvenanceDetail").GetString());
-        Assert.Contains("six unproven friend-assembly projects",
+        Assert.Contains("eight unproven friend-assembly projects",
             fixture.GetProperty("countsProvenanceDetail").GetString());
         Assert.Equal("external/fsharp",
             fsharpFixture.GetProperty("defaultWorkspace").GetString());
@@ -194,11 +194,11 @@ public sealed class RoslynHarnessLifecycleTests : IDisposable
             fixture.GetProperty("target").GetProperty("friendRelationshipPartialReason").GetString());
         Assert.Equal("T:Microsoft.CodeAnalysis.Host.ICompilationFactoryService",
             fixture.GetProperty("target").GetProperty("documentationCommentId").GetString());
-        Assert.Equal(6, fixture.GetProperty("target")
+        Assert.Equal(8, fixture.GetProperty("target")
             .GetProperty("referencesUnprovenFriendAssemblyProjects").GetArrayLength());
-        Assert.Equal(6, fixture.GetProperty("target")
+        Assert.Equal(8, fixture.GetProperty("target")
             .GetProperty("implementationsUnprovenFriendAssemblyProjects").GetArrayLength());
-        Assert.Equal(6, fixture.GetProperty("target")
+        Assert.Equal(8, fixture.GetProperty("target")
             .GetProperty("typeHierarchyUnprovenFriendAssemblyProjects").GetArrayLength());
         Assert.Equal(47,
             fixture.GetProperty("target").GetProperty("referenceCount").GetInt32());
@@ -278,16 +278,16 @@ public sealed class RoslynHarnessLifecycleTests : IDisposable
             "Test-IntegrationCase \"compiler-exact method references\"",
             script,
             StringComparison.Ordinal);
-        Assert.Equal(9,
+        Assert.Equal(22,
             fixture.GetProperty("exactReferencesTarget")
                 .GetProperty("referenceCount").GetInt32());
-        Assert.Equal(4,
+        Assert.Equal(5,
             fixture.GetProperty("exactReferencesTarget")
                 .GetProperty("referenceProjects").GetInt32());
         Assert.Equal(2,
             fixture.GetProperty("exactReferencesTarget")
                 .GetProperty("samplesPerGroup").GetInt32());
-        Assert.Equal(4,
+        Assert.Equal(5,
             fixture.GetProperty("exactReferencesTarget")
                 .GetProperty("groups").GetArrayLength());
         Assert.Contains(

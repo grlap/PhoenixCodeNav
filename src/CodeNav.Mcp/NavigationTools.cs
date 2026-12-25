@@ -216,9 +216,8 @@ public sealed partial class NavigationTools
         {
             loadedProjects = c.LoadedProjects,
             requestedProjects = c.RequestedProjects,
-            // Field 0.7.0: SymbolFinder scans the WHOLE solution (including projects loaded by earlier
-            // calls), so hits can legitimately exceed the requested set — this makes that legible
-            // instead of "coverage 1/1 but 8 hits from 8 projects".
+            // The solution also keeps the projects of earlier calls. A search reads only the
+            // requested ones, because only those were compared with the index for this call.
             solutionProjects = c.SolutionProjects > 0 ? c.SolutionProjects : (int?)null,
             skippedProjects = c.SkippedProjects.Count > 0
                 ? c.SkippedProjects.Take(8).Select(CoverageIdentity).ToList()

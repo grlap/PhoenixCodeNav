@@ -179,6 +179,8 @@ public class Batch25GitRobustnessTests
         {
             WorkspaceGenerator.Generate(root, targetProjects: 3, seed: 7);
             File.WriteAllText(Path.Combine(root, "FirstMarker.cs"), "namespace W { class FirstAlpha { } }");
+            // Git cannot read the index files that the running manager keeps locked.
+            File.WriteAllText(Path.Combine(root, ".gitignore"), ".codenav/\n");
             // git init only — NO commit: .git/logs does not exist when the manager starts.
             Git(root, "init -q");
             Git(root, "config user.email test@example.com");

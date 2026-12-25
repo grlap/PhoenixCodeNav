@@ -349,13 +349,15 @@ public sealed partial class NavigationTools
                     // Omitted monotonic scope makes the modeled total a lower bound. Project-model
                     // uncertainty is different: imported MSBuild authority can revoke a locally
                     // modeled relationship, so candidates may include false positives and must
-                    // not be described as "at least N".
+                    // not be described as "at least N". The same goes for unresolved sites and for
+                    // sites in a project that was compiled without one of its dependencies.
                     bool monotonicScopeOmitted = exhausted || unsupportedLanguageSkipped ||
                         candidateProjectsSkipped || failedLoads || coverageIncomplete ||
                         outOfGraphCandidates || conversionUsageEnumerationGap;
-                    bool partial = monotonicScopeOmitted || result.ProjectModelUnproven;
-                    bool totalIsLowerBound = monotonicScopeOmitted &&
-                        !result.ProjectModelUnproven;
+                    bool mayOvercount = result.ProjectModelUnproven ||
+                        result.UnresolvedSites > 0 || result.CountedWithoutDependency;
+                    bool partial = monotonicScopeOmitted || mayOvercount;
+                    bool totalIsLowerBound = monotonicScopeOmitted && !mayOvercount;
                     string atLeast = totalIsLowerBound ? "at least " : "";
                     bool indexedConfidence = partial;
                     var meta0 = Meta.From(_manager.Health(),
@@ -384,6 +386,8 @@ public sealed partial class NavigationTools
                         partialReasons.Add($"out_of_graph_candidates: {result.OutOfGraphCandidateCount} textual candidate project(s) have no loadable dependency path");
                     if (result.ProjectModelUnproven)
                         partialReasons.Add("project_model_unproven");
+                    if (result.UnresolvedSites > 0)
+                        partialReasons.Add($"{SemanticCoverageReasons.UnresolvedSites}: the compiler could not bind {result.UnresolvedSites} of the counted sites to one symbol");
                     string? partialReason = partialReasons.Count > 0
                         ? string.Join("; ", partialReasons)
                         : null;

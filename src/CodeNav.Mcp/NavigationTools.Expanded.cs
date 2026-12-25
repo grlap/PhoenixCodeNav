@@ -119,6 +119,7 @@ public sealed partial class NavigationTools
             ClusterCoverage? coverage;
             List<string>? skippedCandidateProjects;
             bool projectModelUnproven;
+            bool unresolvedSites;
             string? reason;
             if (TestOnlySemanticFailureReason is { } forcedFailure)
             {
@@ -126,11 +127,13 @@ public sealed partial class NavigationTools
                 coverage = null;
                 skippedCandidateProjects = null;
                 projectModelUnproven = false;
+                unresolvedSites = false;
                 reason = forcedFailure;
             }
             else
             {
-                (result, coverage, skippedCandidateProjects, projectModelUnproven, reason) = _semantic
+                (result, coverage, skippedCandidateProjects, projectModelUnproven, unresolvedSites,
+                        reason) = _semantic
                     .CallersAsync(t.Path, t.Line, t.Column, hint, maxProjects, deadlineMs)
                     .GetAwaiter().GetResult();
             }
@@ -143,13 +146,14 @@ public sealed partial class NavigationTools
                     coverage.LoadedProjects < coverage.RequestedProjects;
                 bool loadIncomplete = (coverage?.FailedProjects.Count ?? 0) > 0 ||
                     (coverageGap && !candidateBounded && !unsupportedLanguageSkipped);
-                bool partial = unsupportedLanguageSkipped || candidateBounded ||
-                    loadIncomplete || projectModelUnproven;
+                bool unproven = unsupportedLanguageSkipped || loadIncomplete ||
+                    projectModelUnproven || unresolvedSites;
+                bool partial = unproven || candidateBounded;
                 string? partialCause = SemanticCoverageReasons.Primary(coverage,
                     candidateProjectsSkipped: candidateBounded,
-                    projectModelUnproven: projectModelUnproven);
+                    projectModelUnproven: projectModelUnproven, unresolvedSites: unresolvedSites);
                 var meta = Meta.From(_manager.Health(),
-                    unsupportedLanguageSkipped || loadIncomplete || projectModelUnproven
+                    unproven
                         ? "indexed"
                         : "exact", "semantic");
                 var skippedProjects = skippedCandidateProjects ?? new List<string>();
@@ -286,17 +290,19 @@ public sealed partial class NavigationTools
         List<SemanticCallee>? result;
         ClusterCoverage? coverage;
         bool projectModelUnproven;
+        bool unresolvedSites;
         string? reason;
         if (TestOnlySemanticFailureReason is { } forcedFailure)
         {
             result = null;
             coverage = null;
             projectModelUnproven = false;
+            unresolvedSites = false;
             reason = forcedFailure;
         }
         else
         {
-            (result, coverage, projectModelUnproven, reason) = _semantic
+            (result, coverage, projectModelUnproven, unresolvedSites, reason) = _semantic
                 .CalleesAsync(t.Path, t.Line, t.Column, hint, deadlineMs)
                 .GetAwaiter().GetResult();
         }
@@ -317,9 +323,10 @@ public sealed partial class NavigationTools
         bool loadIncomplete = (coverage?.FailedProjects.Count ?? 0) > 0 ||
             (coverage is not null && coverage.LoadedProjects < coverage.RequestedProjects &&
              !unsupportedLanguageSkipped);
-        bool partial = unsupportedLanguageSkipped || loadIncomplete || projectModelUnproven;
+        bool partial = unsupportedLanguageSkipped || loadIncomplete || projectModelUnproven ||
+            unresolvedSites;
         string? partialCause = SemanticCoverageReasons.Primary(coverage,
-            projectModelUnproven: projectModelUnproven);
+            projectModelUnproven: projectModelUnproven, unresolvedSites: unresolvedSites);
         var meta0 = Meta.From(_manager.Health(), partial ? "indexed" : "exact", "semantic");
         return Json.WithListBudget(result, (items, truncated) => new
         {
