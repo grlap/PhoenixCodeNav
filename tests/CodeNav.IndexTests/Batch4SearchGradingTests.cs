@@ -293,7 +293,7 @@ public class Batch4SearchGradingTests : IClassFixture<IndexFixture>, IAsyncLifet
         Assert.False(string.IsNullOrWhiteSpace(commit)); // a SHA when built in a repo, else "unknown"
         Assert.Equal(BuildInfo.Commit, commit);           // round-trips the build-time stamp
         Assert.Equal(IndexBuilder.SchemaVersion, build.GetProperty("indexSchema").GetString());
-        Assert.Equal("43", build.GetProperty("indexSchema").GetString());
+        Assert.Equal("44", build.GetProperty("indexSchema").GetString());
         Assert.Equal(64 * 1024,
             json.GetProperty("budgets").GetProperty("hardBytes").GetInt32());
         Assert.Contains("complete compiler identity",
@@ -453,6 +453,8 @@ public class Batch4SearchGradingTests : IClassFixture<IndexFixture>, IAsyncLifet
         Assert.Contains("csharp-foreach-conversion-operator-kind", ids);
         Assert.Contains("csharp-operator-semantic-handles", ids);
         Assert.Contains("csharp-explicit-interface-operator-accessibility", ids);
+        Assert.Contains("csharp-record-parameter-properties", ids);
+        Assert.Contains("csharp-declaration-identity", ids);
         Assert.Contains("semantic-indivisible-identity-completeness", ids);
         Assert.Contains("references-buffered-document-scope-scan", ids);
         Assert.Contains("semantic-byte-governed-retention", ids);

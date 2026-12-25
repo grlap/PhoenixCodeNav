@@ -1139,6 +1139,105 @@ public class Batch42Tests
         finally { Cleanup(root); }
     }
 
+    [Theory]
+    [InlineData("public record Reading42(int Kept42, int Changed42, int Removed42);",
+        "public record Reading42(int Kept42, long Changed42);", "Reading42", "Removed42")]
+    [InlineData("public record Reading42(int Kept42,\n    int Changed42,\n    int Removed42)\n{ }",
+        "public record Reading42(int Kept42,\n    long Changed42)\n{ }", "Reading42", "Removed42")]
+    [InlineData("public record Reading42(int Kept42,\n    int Removed42)\n{ }",
+        "public record Reading42(int Kept42)\n{ public int Removed42 { get; } }", "Reading42", null)]
+    [InlineData("public record Reading42(int Kept42, int Removed42);",
+        "public record Other42(int Kept42);", "Other42", "Reading42")]
+    [InlineData("public record Reading42(int Kept42,\n    int Changed42) { public int Twice42 => Changed42 * 2;\n}",
+        "public record Reading42(int Kept42,\n    long Changed42) { public long Twice42 => Changed42 * 2;\n}",
+        "Reading42 Twice42", null)]
+    [InlineData("public record Reading42(int Kept42,\n    int Removed42)\n{ public int Twice42 => Kept42 * 2;\n}",
+        "public record Reading42(int Kept42)\n{ public int Twice42 => Kept42 * 3;\n}",
+        "Reading42 Twice42", "Removed42")]
+    [InlineData("public record Reading42(int Kept42,\n    int Removed42)\n    : Base42(Removed42);",
+        "public record Reading42(int Kept42)\n    : Base42(0);", "Reading42", "Removed42", "Lib/Others.cs")]
+    [InlineData("public record Reading42(int Kept42,\n    int Removed42)\n    : Middle42(Removed42);",
+        "public record Reading42(int Kept42)\n    : Middle42(0);", "Reading42", "Removed42", "Lib/Others.cs")]
+    [InlineData("public record Reading42(int Kept42,\n    int Removed42)\n    : Twin42(0);",
+        "public record Reading42(int Kept42)\n    : Twin42(0);", "Reading42", "Removed42", "Lib/Far.cs")]
+    [InlineData("public record Reading42(int Kept42,\n    int Removed42);\npublic record Reading42<T>(int Removed42);",
+        "public record Reading42(int Kept42);\npublic record Reading42<T>(int Removed42);",
+        "Reading42", "Removed42")]
+    [InlineData("public partial record Split42(int Kept42,\n    int Removed42)\n{ }",
+        "public partial record Split42(int Kept42)\n{ }", "Split42", "Removed42", "Lib/Others.cs")]
+    [InlineData("public record Reading42(int Kept42\n) {\n}",
+        "public record Reading42(int Kept42\n, int Added42) { public int Twice42 => 1; } public record Rest42(\n) {\n}",
+        "Reading42 Rest42 Twice42", null)]
+    [InlineData("public record Reading42(int Kept42\n, int Removed42) { public int Twice42 => 1; } public record Rest42(\n) {\n}",
+        "public record Reading42(int Kept42\n) {\n}", "Reading42", "Removed42 Rest42 Twice42")]
+    [InlineData("public record Reading42(int Kept42) : Base42(0)\n{\n    public new int Removed42 { get; }\n}",
+        "public record Reading42(int Kept42) : Base42(0)\n{\n}", "", "Removed42")]
+    [InlineData("public record Reading42(int Kept42,\n    int Removed42)\n    : IRead42;",
+        "public record Reading42(int Kept42)\n    : IRead42;", "Reading42", "Removed42")]
+    public void ChangedRecordParameterIsReviewedWithItsRecord(string before, string after,
+        string reviewed, string? removed, string? remainsIn = null)
+    {
+        if (!GitInfo.GitAvailable) return;
+        string root = Path.GetFullPath(
+            Directory.CreateTempSubdirectory("codenav-42-record").FullName);
+        try
+        {
+            WriteReviewRepo(root);
+            const string relativePath = "Lib/Reading.cs";
+            string path = Path.Combine(root, "Lib", "Reading.cs");
+            File.WriteAllText(path, $"namespace Lib;\n{before}\n");
+            File.WriteAllText(Path.Combine(root, "Lib", "Others.cs"), """
+                namespace Lib;
+                public interface IRead42 { int Removed42 { get; } }
+                public record Base42(int Removed42);
+                public record Middle42(int Other42) : Base42(Other42);
+                public record Twin42(int Other42);
+                public partial record Split42 { public int Removed42 { get; } = 1; }
+                public class Unrelated42 { public int Removed42 { get; } }
+                """);
+            File.WriteAllText(Path.Combine(root, "Lib", "Far.cs"),
+                "namespace Far; public record Twin42(int Removed42);");
+            File.WriteAllText(Path.Combine(root, "Consumer", "Reads.cs"),
+                "namespace Consumer; class Reads { int Run(Lib.Reading42 value) => value.Removed42; }");
+            Git(root, "add -A");
+            Git(root, "commit -q -m record-baseline");
+
+            using var manager = StartManager(root);
+            using var semantic = new SemanticService(manager, enableRoslynPersistence: false);
+            var tools = new NavigationTools(manager, semantic);
+            File.WriteAllText(path, $"namespace Lib;\n{after}\n");
+            manager.RequestRefresh([relativePath]);
+            Assert.True(WaitUntil(() =>
+            {
+                using var queries = manager.OpenQueries();
+                return (queries.ContentByPath(relativePath) ?? "").Contains(after, StringComparison.Ordinal);
+            }, 20_000), "index did not reflect the changed record");
+
+            JsonElement pack = SemanticRetry.ParseWithRetry(
+                () => tools.ReviewPack(maxBytes: 24576),
+                j => j.TryGetProperty("symbols", out _), "review_pack with symbols");
+            Assert.Equal(reviewed, string.Join(' ', pack.GetProperty("symbols").EnumerateArray()
+                .Select(entry => entry.GetProperty("symbol").GetProperty("name").GetString()).Order()));
+            Assert.DoesNotContain(pack.GetProperty("symbols").EnumerateArray(), entry =>
+                entry.GetProperty("symbol").TryGetProperty("modifiers", out JsonElement modifiers) &&
+                modifiers.GetString() == "positional");
+            JsonElement[] former = !pack.TryGetProperty("formerSymbols", out JsonElement files) ? [] :
+                [.. files.EnumerateArray().SelectMany(file => file.GetProperty("formerSymbols").EnumerateArray())];
+            Assert.Equal(removed ?? "", string.Join(' ', former
+                .Select(symbol => symbol.GetProperty("name").GetString()).Order()));
+            if (removed is null) return;
+            JsonElement first = former.OrderBy(symbol => symbol.GetProperty("name").GetString()).First();
+            // The index cannot prove that a use means the property that remains.
+            Assert.True(first.TryGetProperty("danglingCandidates", out _));
+            Assert.Equal(remainsIn is null ? null : "ambiguous_survivor",
+                first.TryGetProperty("danglingStatus", out JsonElement status) ? status.GetString() : null);
+            Assert.Equal(remainsIn is null ? [] : [remainsIn],
+                first.TryGetProperty("survivingDeclarationPaths", out JsonElement paths)
+                    ? paths.EnumerateArray().Select(entry => entry.GetString()) : []);
+        }
+        finally { Cleanup(root); }
+    }
+
     [Fact]
     public void NonNamespaceLinesInsideNamespaceScopesRemainFileLevelChanges()
     {

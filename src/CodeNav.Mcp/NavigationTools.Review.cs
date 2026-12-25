@@ -811,6 +811,19 @@ public sealed partial class NavigationTools
             formerTotalsByPath[file] = formerTotalsByPath.GetValueOrDefault(file) + 1;
             if (formerSymbolsTotal > ReviewMaxFormerSymbols) return;
             ReviewFormerSymbol evidence = BuildFormerEvidence(oldSymbol);
+            // The record can still have a property with the name of its former parameter, which it
+            // inherits or declares in another part. The index cannot prove that, so the count stays.
+            if (oldSymbol.Modifiers == SymbolRow.Positional &&
+                q.FilesDeclaringInRecord(oldSymbol.Name, oldSymbol.Namespace, oldSymbol.Container!,
+                    BaseParsed(file)!.Symbols[oldSymbol.ParentOrdinal].Arity) is
+                { Count: > 0 } survivingPaths)
+            {
+                evidence = evidence with
+                {
+                    DanglingStatus = "ambiguous_survivor",
+                    SurvivingDeclarationPaths = survivingPaths,
+                };
+            }
             if (!formerByPath.TryGetValue(file, out List<ReviewFormerSymbol>? fileFormer))
             {
                 fileFormer = [];
@@ -949,6 +962,15 @@ public sealed partial class NavigationTools
                         }
                         RecordFormer(file, oldSymbol);
                     }
+                }
+                // The property of a removed parameter is gone, although its record is still there.
+                foreach (SymbolRow parameter in parsedOld.Symbols.Where(symbol =>
+                             symbol.Modifiers == SymbolRow.Positional &&
+                             !currentByIdentity.ContainsKey(SyntaxIdentity(symbol, parsedOld.Symbols)) &&
+                             currentByIdentity.ContainsKey(SyntaxIdentity(
+                                 parsedOld.Symbols[symbol.ParentOrdinal], parsedOld.Symbols))))
+                {
+                    RecordFormer(file, parameter);
                 }
             }
         }
@@ -1621,9 +1643,12 @@ public sealed partial class NavigationTools
         var selectedIds = new HashSet<long>();
         foreach ((int Start, int End) range in ranges)
         {
-            List<SymbolHit> rangeHits = hits.Where(hit =>
+            ILookup<bool, SymbolHit> inRange = hits.Where(hit =>
                     hit.StartLine <= range.End && hit.EndLine >= range.Start)
-                .ToList();
+                .ToLookup(hit => hit.Modifiers == SymbolRow.Positional);
+            List<SymbolHit> rangeHits = [.. inRange[false]];
+            // The review shows the record of a parameter, also when it shows members of the record.
+            HashSet<long?> records = [.. inRange[true].Select(parameter => parameter.ParentId)];
             var fullyCoveredTypes = rangeHits
                 .Where(hit => (hit.Kind is "class" or "interface" or "struct" or "record" or
                                    "record_struct" or "enum") &&
@@ -1637,7 +1662,8 @@ public sealed partial class NavigationTools
                          hit.Kind != "namespace" &&
                          !(hit.ParentId is { } parentId &&
                            fullyCoveredTypes.Contains(parentId)) &&
-                         (fullyCoveredTypes.Contains(hit.Id) || !parentIds.Contains(hit.Id))))
+                         (fullyCoveredTypes.Contains(hit.Id) || records.Contains(hit.Id) ||
+                          !parentIds.Contains(hit.Id))))
             {
                 selectedIds.Add(hit.Id);
             }
@@ -1654,9 +1680,11 @@ public sealed partial class NavigationTools
         var selectedOrdinals = new HashSet<int>();
         foreach ((int Start, int End) range in ranges)
         {
-            List<SymbolRow> rangeHits = hits.Where(symbol =>
+            ILookup<bool, SymbolRow> inRange = hits.Where(symbol =>
                     symbol.StartLine <= range.End && symbol.EndLine >= range.Start)
-                .ToList();
+                .ToLookup(symbol => symbol.Modifiers == SymbolRow.Positional);
+            List<SymbolRow> rangeHits = [.. inRange[false]];
+            HashSet<int> records = [.. inRange[true].Select(parameter => parameter.ParentOrdinal)];
             var fullyCoveredTypes = rangeHits
                 .Where(symbol => (symbol.Kind is "class" or "interface" or "struct" or
                                       "record" or "record_struct" or "enum") &&
@@ -1671,6 +1699,7 @@ public sealed partial class NavigationTools
                          !(symbol.ParentOrdinal >= 0 &&
                            fullyCoveredTypes.Contains(symbol.ParentOrdinal)) &&
                          (fullyCoveredTypes.Contains(symbol.OrdinalInFile) ||
+                          records.Contains(symbol.OrdinalInFile) ||
                           !parentOrdinals.Contains(symbol.OrdinalInFile))))
             {
                 selectedOrdinals.Add(symbol.OrdinalInFile);

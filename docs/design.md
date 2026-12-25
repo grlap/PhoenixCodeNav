@@ -1493,9 +1493,33 @@ the per-symbol context digest: v3 handle fingerprints instead bind the existing 
 hash to the declaration's deterministic syntax ordinal among declarations on its source line. That
 ordinal is projected with the symbol row from existing indexed order, distinguishing same-file twins
 without follow-up queries and conservatively invalidating every handle when that file changes without
-adding hashing, allocation, or storage to the cold symbol-index path. F# semantic resolution
-captures one selected physical root plus its F# `ProjectReference` closure under the evaluated
-MSBuild transitivity and bounded child-TFM policies behind
+adding hashing, allocation, or storage to the cold symbol-index path.
+
+Since schema v44 (v0.12.119) the parameters of a C# record are `property` rows with
+`modifiers: positional`, because the compiler creates a public property from each of them. The index
+reads one file at a time, so it cannot see that a base record or another part of a partial record
+already has the property. Semantic resolution decides: asked by name or handle, such a row means the
+property that exists. A bare position on the parameter then means the parameter. A line on which the
+record starts means the record, and `symbol_at` and `containingSymbol` name the record for every line
+of its parameter list. `review_pack` shows the record of a changed parameter, because the constructor
+changes with it, and lists the property of a removed parameter in `formerSymbols`. When another part
+of the record or a base record still declares a property with that name, the entry has
+`danglingStatus: ambiguous_survivor` and `survivingDeclarationPaths`. It keeps `danglingCandidates`,
+because the index knows a base record only by its simple name and cannot prove that the property
+remains usable. The parameters of a class or struct with a primary constructor are not properties and
+have no rows.
+
+A line does not identify a declaration, because several can start on it. A handle therefore takes the
+namespace, the containing types and the declaration key along to semantic resolution. The key contains
+the parameter types and the explicit interface. The declaration that the index chooses for a name is
+selected in the same way; one with the name in another case is chosen only when no other exists. A
+name with a line has no such identity, so it gives an `indexed` answer when explicit implementations
+of several interfaces match. A column means the symbol that is written there: on the type of a
+parameter it is that type, and on a keyword it is the declaration. When a name is given as well and
+the column is on something else, the name must fit exactly one declaration of the line.
+
+F# semantic resolution captures one selected physical root plus its F# `ProjectReference` closure
+under the evaluated MSBuild transitivity and bounded child-TFM policies behind
 one single-slot gate. The pinned SQLite snapshot is released before dependency-first FCS checking;
 selected-root definition and callee resolution share the source closure, while references,
 implementations, and callers can additionally scan proven F# workspace dependents with explicit

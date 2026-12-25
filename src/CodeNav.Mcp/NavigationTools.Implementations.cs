@@ -172,7 +172,7 @@ public sealed partial class NavigationTools
         // mixed-section honesty (symbol exact, list heuristic), mirroring type_hierarchy's
         // derivedConfidence split.
         SemanticDeclaration? resolvedSymbol = null;
-        var (target, hint) = ResolveSemanticTarget(name, null, null, path, line, column, arity);
+        var (target, hint, identity) = ResolveSemanticTarget(name, null, null, path, line, column, arity);
         if (target is { } t)
         {
             SemanticImplementations? result;
@@ -191,8 +191,8 @@ public sealed partial class NavigationTools
                 (result, reason) = _semantic
                     .ImplementationsAsync(t.Path, t.Line, t.Column, hint, maxProjects,
                         RemainingDeadlineMilliseconds(deadlineMs, swSem), arity,
-                        semanticDeadline.Token, documentationIdSnapshotIdentity,
-                        coldStartTiming)
+                        selection.DeclarationIdentity ?? identity, semanticDeadline.Token,
+                        documentationIdSnapshotIdentity, coldStartTiming)
                     .GetAwaiter().GetResult();
             }
             if (result is not null && TestOnlyImplementationsResultTransform is not null)
@@ -434,7 +434,7 @@ public sealed partial class NavigationTools
             string normalizedPath = NormalizePath(path);
             var lineSymbols = q.SymbolsStartingAt(normalizedPath, line);
             targetSym = lineSymbols.FirstOrDefault(hit =>
-                (lookupName.Length == 0 || string.Equals(hit.Name, lookupName, StringComparison.OrdinalIgnoreCase)) &&
+                IsMeantByLine(hit, lookupName) &&
                 (arity is null || hit.Arity == arity.Value));
             var chain = q.SymbolAt(normalizedPath, line);
             if (chain.Count > 0)

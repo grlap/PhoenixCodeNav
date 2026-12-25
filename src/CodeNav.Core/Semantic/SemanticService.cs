@@ -902,7 +902,7 @@ public sealed partial class SemanticService : IDisposable
     public async Task<(SemanticDeclaration? Result, string? FailReason,
         ClusterCoverage? Coverage, string? PartialReason)> DefinitionAsync(
         string path, int line, int? column, string? nameHint, int timeoutMs,
-        string? declarationKeyHint = null,
+        string? declarationIdentity = null,
         CancellationToken cancellationToken = default,
         IndexSnapshotIdentity? expectedIndexSnapshot = null,
         SemanticColdStartTimingBox? coldStartTiming = null)
@@ -934,7 +934,7 @@ public sealed partial class SemanticService : IDisposable
             var (ownerLease, symbol, owningProject, coverage) = await LoadOwnerAndResolveAsync(
                 path, line, column, nameHint, cts.Token, indexSnapshot.Queries,
                 statsBox: ownerBox,
-                declarationKeyHint: declarationKeyHint,
+                declarationIdentity: declarationIdentity,
                 coldStartTiming: coldStartTiming).ConfigureAwait(false);
             using var ownerOperation = ownerLease;
             loadCompleted = true;
@@ -996,7 +996,7 @@ public sealed partial class SemanticService : IDisposable
     public async Task<(SemanticReferences? Result, string? FailReason)> ReferencesAsync(
         string path, int line, int? column, string? nameHint, int maxProjects, int samplesPerGroup, int timeoutMs,
         bool includeGenerated = true, IReadOnlySet<string>? usageKinds = null, bool publicConsumersOnly = false,
-        bool includeTests = true, string? declarationKeyHint = null,
+        bool includeTests = true, string? declarationIdentity = null,
         CancellationToken cancellationToken = default,
         IndexSnapshotIdentity? expectedIndexSnapshot = null,
         SemanticColdStartTimingBox? coldStartTiming = null)
@@ -1052,7 +1052,7 @@ public sealed partial class SemanticService : IDisposable
                 ownerResult = await LoadOwnerAndResolveAsync(
                     path, line, column, nameHint, cts.Token, indexSnapshot.Queries,
                     statsBox: ownerBox, deferRetentionEviction: true,
-                    declarationKeyHint: declarationKeyHint,
+                    declarationIdentity: declarationIdentity,
                     coldStartTiming: coldStartTiming).ConfigureAwait(false);
             }
             var (ownerLease, symbolA, positionProject, ownerCoverage) = ownerResult;
@@ -1084,7 +1084,7 @@ public sealed partial class SemanticService : IDisposable
             bool sourceConversion = IsUserDefinedConversion(symbolA, cts.Token);
             bool userDefinedConversion =
                 TestOnlyUserDefinedConversionClassifier?.Invoke(
-                    symbolA, declarationKeyHint, cts.Token) ?? sourceConversion;
+                    symbolA, declarationIdentity, cts.Token) ?? sourceConversion;
             bool conversionUsageEnumerationIncomplete =
                 userDefinedConversion && !sourceConversion;
 
@@ -1126,7 +1126,7 @@ public sealed partial class SemanticService : IDisposable
                     statsBox: scanBox, includeGenerated: includeGenerated,
                     includeTests: includeTests,
                     planStatsBox: planning.ScanSet,
-                    declarationKeyHint: declarationKeyHint,
+                    declarationIdentity: declarationIdentity,
                     projectScope: ReferenceProjectScopeOf(ownerLease.Solution, symbolA,
                         owningProject, indexSnapshot.Queries, cts.Token),
                     coldStartTiming: coldStartTiming).ConfigureAwait(false);
@@ -1563,7 +1563,7 @@ public sealed partial class SemanticService : IDisposable
 
     public async Task<(SemanticImplementations? Result, string? FailReason)> ImplementationsAsync(
         string path, int line, int? column, string? nameHint, int maxProjects, int timeoutMs,
-        int? arityHint = null,
+        int? arityHint = null, string? declarationIdentity = null,
         CancellationToken cancellationToken = default,
         IndexSnapshotIdentity? expectedIndexSnapshot = null,
         SemanticColdStartTimingBox? coldStartTiming = null)
@@ -1602,6 +1602,7 @@ public sealed partial class SemanticService : IDisposable
             var (ownerLease, symbolA, positionProject, ownerCoverage) = await LoadOwnerAndResolveAsync(
                 path, line, column, nameHint, cts.Token, indexSnapshot.Queries, arityHint,
                 statsBox: ownerBox, deferRetentionEviction: true,
+                declarationIdentity: declarationIdentity,
                 coldStartTiming: coldStartTiming)
                 .ConfigureAwait(false);
             using var ownerOperation = ownerLease;
@@ -1676,6 +1677,7 @@ public sealed partial class SemanticService : IDisposable
                 symbolA.Name, owningProject, positionProject, path, line, column, nameHint, maxProjects,
                 indexSnapshot.Queries, cts.Token, implementerSeeds, arityHint,
                 statsBox: scanBox, planStatsBox: planning.ScanSet,
+                declarationIdentity: declarationIdentity,
                 coldStartTiming: coldStartTiming).ConfigureAwait(false);
             deferredRetentionPending = false;
             using var scanOperation = scanLease;
@@ -1845,7 +1847,7 @@ public sealed partial class SemanticService : IDisposable
         IndexQueries? snapshotQueries = null, int? arityHint = null,
         SemanticWorkspace.LoadStatsBox? statsBox = null,
         bool deferRetentionEviction = false,
-        string? declarationKeyHint = null,
+        string? declarationIdentity = null,
         SemanticColdStartTimingBox? coldStartTiming = null)
     {
         string relPath = WorkspacePaths.Normalize(path);
@@ -1880,7 +1882,7 @@ public sealed partial class SemanticService : IDisposable
         {
             var symbol = await ResolveInSolutionAsync(
                     lease.Solution, owningProject, relPath, line, column, nameHint, ct, arityHint,
-                    declarationKeyHint, coldStartTiming)
+                    declarationIdentity, coldStartTiming)
                 .ConfigureAwait(false);
             return (lease, symbol, owningProject, lease.Coverage);
         }
@@ -1904,7 +1906,7 @@ public sealed partial class SemanticService : IDisposable
         if (string.IsNullOrWhiteSpace(nameHint)) return [];
         const int proofLimit = 16;
         List<SymbolHit> hits = queries.SearchSymbols(nameHint, "exact", kinds: null,
-            limit: proofLimit + 1, arity: arityHint, language: "cs");
+            limit: proofLimit + 1, arity: arityHint, language: "cs", includePositional: false);
         if (hits.Count == 0 || hits.Count > proofLimit) return [];
 
         string[] projects = hits
@@ -1928,7 +1930,7 @@ public sealed partial class SemanticService : IDisposable
     private async Task<ISymbol?> ResolveInSolutionAsync(
         Solution solution, string owningProject, string relPath, int line, int? column,
         string? nameHint, CancellationToken ct, int? arityHint = null,
-        string? declarationKeyHint = null,
+        string? declarationIdentity = null,
         SemanticColdStartTimingBox? coldStartTiming = null)
     {
         long resolutionStarted = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1968,33 +1970,33 @@ public sealed partial class SemanticService : IDisposable
             if (root is null || model is null) return null;
 
             TextLine targetLine = text.Lines[line - 1];
-            if (nameHint is { Length: > 0 } &&
-                (arityHint is not null || declarationKeyHint is not null))
+            if (nameHint is { Length: > 0 } && (column is null || declarationIdentity is not null))
             {
-                ISymbol? declaration = root.DescendantNodes(targetLine.Span)
-                    .Select(node => (Node: node, Symbol: model.GetDeclaredSymbol(node, ct)))
-                    .Where(candidate => candidate.Symbol is not null &&
-                        DeclarationMatchesHint(candidate.Node, candidate.Symbol, nameHint,
-                            arityHint, declarationKeyHint))
-                    .OrderBy(candidate => candidate.Symbol!.Locations
-                        .Where(location => location.IsInSource)
-                        .Select(location => location.SourceSpan.Start)
-                        .DefaultIfEmpty(int.MaxValue)
-                        .Min())
-                    .Select(candidate => candidate.Symbol)
-                    .FirstOrDefault();
-                if (declaration is not null) return declaration;
+                ISymbol[] declarations = DeclarationsOnLine(model, root, targetLine, nameHint,
+                    arityHint, declarationIdentity, ct);
+                if (declarationIdentity is null && declarations.FirstOrDefault(symbol =>
+                        !IsNamedWithoutInterface(symbol, nameHint)) is { } named) return named;
+                // For example, explicit implementations of two interfaces: do not guess.
+                if (declarations.Length > 0 || declarationIdentity is not null)
+                    return declarations.Length == 1 ? declarations[0] : null;
             }
 
             int position = ComputePosition(targetLine, column, nameHint);
 
             var token = root.FindToken(position);
+            bool isRequested = token.IsKind(SyntaxKind.IdentifierToken) &&
+                               token.Span.Contains(position) &&
+                               (nameHint is null ? column is not null : token.ValueText == nameHint);
             for (SyntaxNode? node = token.Parent; node is not null; node = node.Parent)
             {
-                var declared = model.GetDeclaredSymbol(node, ct);
+                var declared = DeclaredSymbol(model, node, nameHint, ct);
+                // Inside a declaration, an identifier that is not its name is a use, for example the type
+                // of a parameter.
+                if (declared is not null && isRequested &&
+                    !declared.Locations.Any(location => location.SourceTree == node.SyntaxTree &&
+                        location.SourceSpan.Contains(token.Span))) break;
                 if (declared is not null &&
-                    DeclarationMatchesHint(node, declared, nameHint, arityHint,
-                        declarationKeyHint))
+                    DeclarationMatchesHint(node, declared, nameHint, arityHint))
                 {
                     // With a name hint we require an exact name match: the old `token.ValueText ==
                     // declared.Name` fallback accepted a sibling declarator on a multi-variable line
@@ -2007,11 +2009,13 @@ public sealed partial class SemanticService : IDisposable
 
             ISymbol? positioned = await SymbolFinder.FindSymbolAtPositionAsync(document, position, ct)
                 .ConfigureAwait(false);
-            return positioned is not null &&
-                   declarationKeyHint is null &&
-                   (nameHint is null || positioned.Name.Equals(nameHint, StringComparison.Ordinal)) &&
-                   (arityHint is null || ArityOf(positioned) == arityHint.Value)
-                ? positioned
+            if (positioned is not null &&
+                (nameHint is null || positioned.Name.Equals(nameHint, StringComparison.Ordinal)) &&
+                (arityHint is null || ArityOf(positioned) == arityHint.Value)) return positioned;
+            // The column is not on the name, but the line can still have the declaration.
+            return column is not null && !isRequested && nameHint is { Length: > 0 } &&
+                   DeclarationsOnLine(model, root, targetLine, nameHint, arityHint, null, ct) is [var only]
+                ? only
                 : null;
         }
         finally
@@ -2021,39 +2025,77 @@ public sealed partial class SemanticService : IDisposable
         }
     }
 
+    /// <summary>The declarations that the hints fit among those that start on the line or have their
+    /// name on it, in the order of the source.</summary>
+    private static ISymbol[] DeclarationsOnLine(SemanticModel model, SyntaxNode root, TextLine line,
+        string nameHint, int? arityHint, string? declarationIdentity, CancellationToken ct)
+    {
+        var matches = new List<ISymbol>();
+        // The variables of a field start with it, as they do in the index, also when they are written
+        // on the next lines.
+        SyntaxNode StartOf(SyntaxNode node) => node.Parent?.Parent as BaseFieldDeclarationSyntax ?? node;
+        foreach (SyntaxNode node in root.DescendantNodes(line.Span).SelectMany<SyntaxNode, SyntaxNode>(
+                     node => node is BaseFieldDeclarationSyntax field
+                         ? field.Declaration.Variables
+                         : [node]))
+        {
+            if (DeclaredSymbol(model, node, nameHint, ct) is not { } symbol ||
+                !(line.Span.Contains(StartOf(node).SpanStart) || symbol.Locations.Any(location =>
+                    location.SourceTree == node.SyntaxTree &&
+                    line.Span.Contains(location.SourceSpan.Start))) ||
+                !(declarationIdentity is null
+                    ? DeclarationMatchesHint(node, symbol, nameHint, arityHint)
+                    : declarationIdentity.Equals(DeclarationIdentity.Of(node), StringComparison.Ordinal)))
+                continue;
+            matches.Add(symbol);
+        }
+        return [.. matches.Distinct<ISymbol>(SymbolEqualityComparer.Default)];
+    }
+
+    /// <summary>Whether the name lacks the interface that is a part of the symbol name of an explicit
+    /// implementation, such as Lib.ISized.Size.</summary>
+    private static bool IsNamedWithoutInterface(ISymbol symbol, string name) =>
+        symbol.Name.LastIndexOf('.') is var dot and > 0 &&
+        symbol.Name.AsSpan(dot + 1).SequenceEqual(name);
+
+    /// <summary>The symbol that a node declares. A parameter of a record declares the property that
+    /// the compiler creates from it. When the record already has a member with that name, a caller that
+    /// asks for the name means that member, and a caller that only gives a position the parameter.</summary>
+    private static ISymbol? DeclaredSymbol(SemanticModel model, SyntaxNode node, string? nameHint,
+        CancellationToken ct)
+    {
+        ISymbol? declared = model.GetDeclaredSymbol(node, ct);
+        if (declared is not IParameterSymbol { ContainingType: { } record } ||
+            node.Parent?.Parent is not RecordDeclarationSyntax) return declared;
+        for (INamedTypeSymbol? type = record; type is not null; type = type.BaseType)
+        {
+            ISymbol? member = type.GetMembers(declared.Name).FirstOrDefault(candidate =>
+                candidate is IPropertySymbol or IFieldSymbol &&
+                model.Compilation.IsSymbolAccessibleWithin(candidate, record));
+            if (member is null) continue;
+            return nameHint is not null || member.DeclaringSyntaxReferences.Any(reference =>
+                reference.SyntaxTree == node.SyntaxTree && reference.Span == node.Span)
+                ? member.OriginalDefinition
+                : declared;
+        }
+        return declared;
+    }
+
     private static bool DeclarationMatchesHint(SyntaxNode node, ISymbol symbol,
-        string? nameHint, int? arityHint, string? declarationKeyHint)
+        string? nameHint, int? arityHint)
     {
         if (arityHint is { } exactArity && ArityOf(symbol) != exactArity) return false;
-        if (nameHint is null) return declarationKeyHint is null;
-
-        if (node is ConversionOperatorDeclarationSyntax conversion)
+        if (nameHint is null) return true;
+        string name = node switch
         {
-            return SyntaxIndexer.ConversionOperatorName(conversion)
-                       .Equals(nameHint, StringComparison.Ordinal) &&
-                   (declarationKeyHint is null ||
-                    SyntaxIndexer.ConversionOperatorDeclarationKey(conversion)
-                        .Equals(declarationKeyHint, StringComparison.Ordinal));
-        }
-
-        if (node is OperatorDeclarationSyntax operatorDeclaration)
-        {
-            return SyntaxIndexer.OperatorName(operatorDeclaration)
-                       .Equals(nameHint, StringComparison.Ordinal) &&
-                   (declarationKeyHint is null ||
-                    SyntaxIndexer.OperatorDeclarationKey(operatorDeclaration)
-                        .Equals(declarationKeyHint, StringComparison.Ordinal));
-        }
-
-        if (node is ConstructorDeclarationSyntax constructor)
-        {
-            return declarationKeyHint is null &&
-                   constructor.Identifier.ValueText.Equals(nameHint,
-                       StringComparison.Ordinal);
-        }
-
-        return declarationKeyHint is null &&
-               symbol.Name.Equals(nameHint, StringComparison.Ordinal);
+            ConversionOperatorDeclarationSyntax conversion =>
+                SyntaxIndexer.ConversionOperatorName(conversion),
+            OperatorDeclarationSyntax declaration => SyntaxIndexer.OperatorName(declaration),
+            ConstructorDeclarationSyntax constructor => constructor.Identifier.ValueText,
+            _ => symbol.Name,
+        };
+        return name.Equals(nameHint, StringComparison.Ordinal) ||
+               IsNamedWithoutInterface(symbol, nameHint);
     }
 
     private sealed record SemanticReferenceSite(
@@ -2653,7 +2695,7 @@ public sealed partial class SemanticService : IDisposable
         SemanticWorkspace.LoadStatsBox? statsBox = null,
         bool includeGenerated = true, bool includeTests = true,
         ScanPlanStatsBox? planStatsBox = null,
-        string? declarationKeyHint = null,
+        string? declarationIdentity = null,
         ReferenceProjectScope? projectScope = null,
         SemanticColdStartTimingBox? coldStartTiming = null)
     {
@@ -2877,7 +2919,7 @@ public sealed partial class SemanticService : IDisposable
             });
             var symbol = await ResolveInSolutionAsync(
                 solution, positionProject, WorkspacePaths.Normalize(path), line, column, nameHint, ct,
-                arityHint, declarationKeyHint, coldStartTiming).ConfigureAwait(false);
+                arityHint, declarationIdentity, coldStartTiming).ConfigureAwait(false);
             string[] declaring = projectScope is null || onlyDeclaringProject || symbol is null
                 ? []
                 :
@@ -2904,7 +2946,7 @@ public sealed partial class SemanticService : IDisposable
         lease.Dispose();
         return await LoadScanSetAndResolveAsync(symbolName, owningProject, positionProject, path, line,
             column, nameHint, maxProjects, q, ct, prioritySeeds, arityHint, statsBox, includeGenerated,
-            includeTests, planStatsBox, declarationKeyHint, widerScope, coldStartTiming)
+            includeTests, planStatsBox, declarationIdentity, widerScope, coldStartTiming)
             .ConfigureAwait(false);
 
         static double TicksToMs(long ticks) =>

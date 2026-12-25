@@ -159,8 +159,9 @@ public static class IndexBuilder
     /// Exists paths. Rebuild to capture these dependencies with the published workspace root.
     /// v41: assumed-empty import markers and live-item property-read tracking allow additional
     /// F# imports and later properties; rebuild to harvest their persisted Exists dependencies.
-    /// v42: simple is the default; evaluated Exists facts carry transactional readiness.</summary>
-    public const string SchemaVersion = "43";
+    /// v42: simple is the default; evaluated Exists facts carry transactional readiness.
+    /// v44: a parameter of a record persists as the property that the compiler creates from it.</summary>
+    public const string SchemaVersion = "44";
     internal static Action? BeforeAnchoredDestinationOpenForTest { get; set; }
     internal static Action<string>? AnchoredStageReadyForTest { get; set; }
     internal static Action<string>? AnchoredStageCompletedForTest { get; set; }

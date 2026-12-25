@@ -111,7 +111,7 @@ public sealed partial class NavigationTools
         }
         int deadlineMs = Math.Clamp(timeoutMs, 500, SemanticNavigationDeadlineMaxMs);
 
-        var (target, hint) = ResolveSemanticTarget(name, null,
+        var (target, hint, identity) = ResolveSemanticTarget(name, null,
             ["method", "property", "constructor"], path, line, column);
         if (target is { } t)
         {
@@ -136,7 +136,7 @@ public sealed partial class NavigationTools
             {
                 (result, coverage, skippedCandidateProjects, outOfGraphCandidates,
                         projectModelUnproven, unresolvedSites, reason) = _semantic
-                    .CallersAsync(t.Path, t.Line, t.Column, hint, maxProjects, deadlineMs)
+                    .CallersAsync(t.Path, t.Line, t.Column, hint, maxProjects, deadlineMs, identity)
                     .GetAwaiter().GetResult();
             }
             reason = ExpandReason(reason); // t2b: cold-load token gains inline retry advice
@@ -299,7 +299,7 @@ public sealed partial class NavigationTools
         }
         int deadlineMs = Math.Clamp(timeoutMs, 500, SemanticNavigationDeadlineMaxMs);
 
-        var (target, hint) = ResolveSemanticTarget(name, null,
+        var (target, hint, identity) = ResolveSemanticTarget(name, null,
             ["method", "constructor"], path, line, column);
         if (target is not { } t)
         {
@@ -321,7 +321,7 @@ public sealed partial class NavigationTools
         else
         {
             (result, coverage, projectModelUnproven, unresolvedSites, reason) = _semantic
-                .CalleesAsync(t.Path, t.Line, t.Column, hint, deadlineMs)
+                .CalleesAsync(t.Path, t.Line, t.Column, hint, deadlineMs, identity)
                 .GetAwaiter().GetResult();
         }
         reason = ExpandReason(reason); // t2b: cold-load token gains inline retry advice
@@ -394,7 +394,7 @@ public sealed partial class NavigationTools
         int deadlineMs = Math.Clamp(timeoutMs, 500, SemanticNavigationDeadlineMaxMs);
         var swSem = System.Diagnostics.Stopwatch.StartNew();
         var coldStartTiming = new SemanticColdStartTimingBox();
-        var (target, hint) = ResolveSemanticTarget(
+        var (target, hint, identity) = ResolveSemanticTarget(
             name, null, ["class", "interface", "struct", "record", "enum"], path,
             line, column, arity);
         if (target is not { } t)
@@ -420,7 +420,7 @@ public sealed partial class NavigationTools
         {
             (result, coverage, skippedCandidateProjects, reason) = _semantic
                 .TypeHierarchyAsync(t.Path, t.Line, t.Column, hint, maxProjects, deadlineMs,
-                    arity, coldStartTiming)
+                    arity, coldStartTiming, selection.DeclarationIdentity ?? identity)
                 .GetAwaiter().GetResult();
         }
         reason = ExpandReason(reason); // t2b: cold-load token gains inline retry advice
@@ -512,7 +512,7 @@ public sealed partial class NavigationTools
                 string normalizedPath = NormalizePath(path);
                 var lineSymbols = q0.SymbolsStartingAt(normalizedPath, line);
                 SymbolHit? lineTarget = lineSymbols.FirstOrDefault(hit =>
-                    (lookupName.Length == 0 || string.Equals(hit.Name, lookupName, StringComparison.OrdinalIgnoreCase)) &&
+                    IsMeantByLine(hit, lookupName) &&
                     (arity is null || hit.Arity == arity.Value));
                 if (lineTarget is not null)
                 {
@@ -856,7 +856,7 @@ public sealed partial class NavigationTools
         using var q = _manager.OpenQueries();
 
         // 1. Definition (semantic first, indexed fallback).
-        var (target, _) = ResolveSemanticTarget(name, container, null, null, 0, 0);
+        var (target, _, identity) = ResolveSemanticTarget(name, container, null, null, 0, 0);
         SemanticDeclaration? semDecl = null;
         string? semanticFailReason = null;
         string? semanticPartialReason = null;
@@ -867,7 +867,7 @@ public sealed partial class NavigationTools
         else if (target is { } t)
         {
             (semDecl, semanticFailReason, _, semanticPartialReason) = _semantic
-                .DefinitionAsync(t.Path, t.Line, t.Column, name, deadlineMs)
+                .DefinitionAsync(t.Path, t.Line, t.Column, name, deadlineMs, identity)
                 .GetAwaiter().GetResult();
         }
         string? semanticReason = ExpandReason(semanticPartialReason ?? semanticFailReason);

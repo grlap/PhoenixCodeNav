@@ -107,18 +107,20 @@ public sealed partial class NavigationTools
 
     /// <summary>
     /// Turns a name- or position-target into a concrete (path, line, column) for the
-    /// semantic layer, using the index to locate the best declaration for name targets.
+    /// semantic layer, using the index to locate the best declaration for name targets. That
+    /// declaration can share its line with others that have the same name.
     /// </summary>
-    private ((string Path, int Line, int? Column)? Target, string? NameHint) ResolveSemanticTarget(
+    private ((string Path, int Line, int? Column)? Target, string? NameHint,
+        string? DeclarationIdentity) ResolveSemanticTarget(
         string? name, string? container, IReadOnlyList<string>? kinds, string? path, int line,
         int column,
         int? arity = null)
     {
         if (path is not null && line > 0)
         {
-            return ((NormalizePath(path), line, column > 0 ? column : null), name);
+            return ((NormalizePath(path), line, column > 0 ? column : null), name, null);
         }
-        if (name is null) return (null, null);
+        if (name is null) return (null, null, null);
 
         using var q = _manager.OpenQueries();
         // includeGenerated: TRUE (review 4a): the LIVE twin of a dead declaration is typically the
@@ -126,15 +128,18 @@ public sealed partial class NavigationTools
         // here made the live twin invisible and the orphan gate below useless for the exact
         // production case. The ORDER BY still ranks non-generated first, so picks only change when
         // the non-generated candidates are dead.
-        var hits = q.SearchSymbols(
-            name, "exact", kinds, 20, includeGenerated: true, arity: arity,
-            language: "cs");
-        if (container is { } c)
+        List<SymbolHit> Named(bool matchCase)
         {
-            hits = hits.Where(h =>
+            List<SymbolHit> named = q.SearchSymbols(
+                name, "exact", kinds, 20, includeGenerated: true, arity: arity,
+                language: "cs", matchCase: matchCase);
+            return container is not { } c ? named : named.Where(h =>
                 (h.Container?.Contains(c, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 (h.Ns?.Contains(c, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
         }
+        // A declaration in another case answers only when the name does not exist as it is written.
+        List<SymbolHit> hits = Named(matchCase: true);
+        if (hits.Count == 0) hits = Named(matchCase: false);
         // NEVER target an uncompiled declaration (3tz, the dead-twin bug): a file no project compiles
         // is in no compilation, so semantic resolution against it can only fail — while a LIVE twin of
         // the same symbol (e.g. the WSDL-generated one) exists elsewhere. The old pick even preferred
@@ -152,8 +157,8 @@ public sealed partial class NavigationTools
         var best = hits
             .OrderBy(h => h.Kind switch { "interface" => 0, "class" => 1, "struct" => 1, "enum" => 1, _ => 2 })
             .FirstOrDefault();
-        if (best is null) return (null, name);
-        return ((best.FilePath, best.StartLine, null), name);
+        if (best is null) return (null, name, null);
+        return ((best.FilePath, best.StartLine, null), name, q.DeclarationIdentityOf(best));
     }
 
     // Cap on declaration sites emitted for one symbol. A namespace or heavily-partial type can
@@ -459,10 +464,17 @@ public sealed partial class NavigationTools
         return (hit, null);
     }
 
-    private static string? OperatorDeclarationKey(SymbolHit hit) =>
-        hit.Kind == "operator" && !string.IsNullOrEmpty(hit.DeclarationKey)
-            ? hit.DeclarationKey
-            : null;
+    private string DeclarationIdentityOf(SymbolHit hit)
+    {
+        using var q = _manager.OpenQueries();
+        return q.DeclarationIdentityOf(hit);
+    }
+
+    /// <summary>Whether a declaration that starts on a line is meant by the line and an optional name.
+    /// Without a name, a parameter of a record is not: the line can belong to the record itself.</summary>
+    private static bool IsMeantByLine(SymbolHit hit, string? name) => name is { Length: > 0 }
+        ? string.Equals(hit.Name, name, StringComparison.OrdinalIgnoreCase)
+        : hit.Modifiers != SymbolRow.Positional;
 
     private string OperatorReferencesRequireSemantic(string reason, object? timing) =>
         Json.Serialize(new

@@ -57,7 +57,7 @@ public sealed partial class NavigationTools
         DocumentationIdResolutionCoverage? documentationIdCoverage = null;
         IndexSnapshotIdentity? documentationIdSnapshotIdentity = null;
         long? documentationIdResolutionMs = null;
-        string? semanticDeclarationKey = null;
+        string? handleIdentity = null;
         if (!string.IsNullOrEmpty(documentationCommentId))
         {
             if (symbolId is { Length: > 0 } || name is { Length: > 0 } ||
@@ -124,7 +124,6 @@ public sealed partial class NavigationTools
             path = documentedTarget.Path;
             line = documentedTarget.Line;
             column = documentedTarget.Column;
-            semanticDeclarationKey = null;
         }
         SymbolHit? resolvedHandleHit = null;
         if (symbolId is { Length: > 0 })
@@ -133,7 +132,7 @@ public sealed partial class NavigationTools
             if (error is not null) return error;
             resolvedHandleHit = hit;
             name = hit!.Name; path = hit.FilePath; line = hit.StartLine; column = 0;
-            semanticDeclarationKey = OperatorDeclarationKey(hit);
+            handleIdentity = DeclarationIdentityOf(hit);
         }
         if (!string.IsNullOrWhiteSpace(path))
         {
@@ -261,7 +260,7 @@ public sealed partial class NavigationTools
         {
             // Deadline visibility (24n): every semantic response reports the effective deadline and
             // how much of it was spent — "why is this partial / slow?" needs numbers, not guesses.
-            var (target, hint) = ResolveSemanticTarget(name, null, null, path, line, column);
+            var (target, hint, identity) = ResolveSemanticTarget(name, null, null, path, line, column);
             if (TestOnlySemanticFailureReason is { } forcedFailure)
             {
                 failReason = forcedFailure;
@@ -277,7 +276,7 @@ public sealed partial class NavigationTools
                         Math.Clamp(samplesPerGroup, 0, 10),
                         RemainingDeadlineMilliseconds(deadlineMs, swSem), includeGenerated,
                         kindSet, publicConsumersOnly, includeTests,
-                        semanticDeclarationKey, semanticDeadline.Token,
+                        handleIdentity ?? identity, semanticDeadline.Token,
                         documentationIdSnapshotIdentity, coldStartTiming)
                     .GetAwaiter().GetResult();
                 if (result is not null)

@@ -97,7 +97,7 @@ public sealed partial class NavigationTools
         DocumentationIdResolutionCoverage? documentationIdCoverage = null;
         IndexSnapshotIdentity? documentationIdSnapshotIdentity = null;
         long? documentationIdResolutionMs = null;
-        string? semanticDeclarationKey = null;
+        string? handleIdentity = null;
         if (!string.IsNullOrEmpty(documentationCommentId))
         {
             if (symbolId is { Length: > 0 } || name is { Length: > 0 } ||
@@ -141,7 +141,6 @@ public sealed partial class NavigationTools
             path = documentedTarget.Path;
             line = documentedTarget.Line;
             column = documentedTarget.Column;
-            semanticDeclarationKey = null;
             container = null;
             parsedKinds = null;
         }
@@ -152,7 +151,7 @@ public sealed partial class NavigationTools
             if (error is not null) return error;
             resolvedHandleHit = hit;
             name = hit!.Name; path = hit.FilePath; line = hit.StartLine; column = 0;
-            semanticDeclarationKey = OperatorDeclarationKey(hit);
+            handleIdentity = DeclarationIdentityOf(hit);
             // The handle already disambiguated the symbol — caller kinds/container filters exist to
             // narrow a bare name, so applying them here can only wrongly suppress the resolved hit.
             parsedKinds = null; container = null;
@@ -217,7 +216,7 @@ public sealed partial class NavigationTools
         string? failReason = null;
         if (mode is "auto" or "semantic")
         {
-            var (target, hint) = ResolveSemanticTarget(name, container, parsedKinds, path, line, column);
+            var (target, hint, identity) = ResolveSemanticTarget(name, container, parsedKinds, path, line, column);
             if (TestOnlySemanticFailureReason is { } forcedFailure)
             {
                 failReason = forcedFailure;
@@ -231,7 +230,7 @@ public sealed partial class NavigationTools
                 var (decl, reason, coverage, semanticPartialReason) = _semantic
                     .DefinitionAsync(t.Path, t.Line, t.Column, hint,
                         RemainingDeadlineMilliseconds(deadlineMs, swSem),
-                        semanticDeclarationKey, semanticDeadline.Token,
+                        handleIdentity ?? identity, semanticDeadline.Token,
                         documentationIdSnapshotIdentity, coldStartTiming)
                     .GetAwaiter().GetResult();
                 if (decl is not null)

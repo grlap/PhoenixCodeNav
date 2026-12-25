@@ -14,7 +14,8 @@ public sealed partial class NavigationTools
         int Line,
         int Column,
         int? Arity,
-        bool AllowHeuristicFallback);
+        bool AllowHeuristicFallback,
+        string? DeclarationIdentity = null);
 
     /// <summary>
     /// Resolves only the generic-arity part of a tool target. Project ownership, target
@@ -32,7 +33,19 @@ public sealed partial class NavigationTools
     {
         IReadOnlyList<string> hierarchyKinds =
             ["class", "interface", "struct", "record", "enum"];
-        IReadOnlyList<string>? preferredKinds = typeOnly ? hierarchyKinds : TypeKinds;
+        IReadOnlyList<string> preferredKinds = typeOnly ? hierarchyKinds : TypeKinds;
+        // The kinds that the tool asks ResolveSemanticTarget for, so both see the same declarations.
+        IReadOnlyList<string>? targetKinds = typeOnly ? hierarchyKinds : null;
+
+        // implementations also supports interface members. Preserve that behavior only when
+        // no type with the requested name exists; types retain the existing precedence.
+        List<int> AvailableArities(IndexQueries queries)
+        {
+            ILookup<bool, int> named = queries.SymbolArities(name!, targetKinds)
+                .ToLookup(symbol => preferredKinds.Contains(symbol.Kind, StringComparer.Ordinal),
+                    symbol => symbol.Arity);
+            return named[named.Contains(true)].Distinct().ToList();
+        }
 
         if (arity is < 0)
         {
@@ -70,7 +83,7 @@ public sealed partial class NavigationTools
 
             return (new ArityTargetSelection(
                 hit!.Name, hit.FilePath, hit.StartLine, 0, hit.Arity,
-                AllowHeuristicFallback: true), null);
+                AllowHeuristicFallback: true, DeclarationIdentityOf(hit)), null);
         }
 
         if (name is null && (path is null || line <= 0))
@@ -84,26 +97,27 @@ public sealed partial class NavigationTools
         }
 
         // A source position remains semantic authority. When it is also an indexed declaration
-        // line, carry its arity into Roslyn and the syntax fallback. A usage line with a mixed-
-        // arity name remains eligible for exact semantic resolution, but its name-only fallback
-        // is withheld because that fallback could merge distinct generic identities.
+        // line, and a column is not on something else, carry its arity into Roslyn and the
+        // syntax fallback. A usage line with a mixed-arity name remains eligible for exact
+        // semantic resolution, but its name-only fallback is withheld because that fallback
+        // could merge distinct generic identities.
         if (path is not null && line > 0)
         {
             using var positionQueries = _manager.OpenQueries();
             string normalizedPath = NormalizePath(path);
             List<SymbolHit> lineHits = positionQueries.SymbolsStartingAt(normalizedPath, line);
+            bool isUse = false;
+            string? written = column <= 0 ? null : SyntaxIndexer.IdentifierAt(
+                positionQueries.ContentByPath(normalizedPath) ?? "", line, column, out isUse);
+            string? meant = name is { Length: > 0 } ? name : written;
+            isUse &= meant == written;
+            lineHits = lineHits.Where(hit => !isUse && IsMeantByLine(hit, meant)).ToList();
             if (name is { Length: > 0 })
             {
-                lineHits = lineHits
-                    .Where(hit => string.Equals(hit.Name, name, StringComparison.OrdinalIgnoreCase))
+                List<SymbolHit> preferred = lineHits
+                    .Where(hit => preferredKinds.Contains(hit.Kind, StringComparer.Ordinal))
                     .ToList();
-                if (preferredKinds is not null)
-                {
-                    List<SymbolHit> preferred = lineHits
-                        .Where(hit => preferredKinds.Contains(hit.Kind, StringComparer.Ordinal))
-                        .ToList();
-                    if (preferred.Count > 0) lineHits = preferred;
-                }
+                if (preferred.Count > 0) lineHits = preferred;
             }
             else if (lineHits.Count == 1)
             {
@@ -117,19 +131,8 @@ public sealed partial class NavigationTools
             bool allowHeuristicFallback = arity is not null;
             if (!allowHeuristicFallback && name is { Length: > 0 })
             {
-                List<int> globalArities = positionQueries.SymbolArities(name, preferredKinds);
-                if (!typeOnly && globalArities.Count == 0)
-                    globalArities = positionQueries.SymbolArities(name);
-                if (globalArities.Count == 1)
-                {
-                    arity = globalArities[0];
-                    allowHeuristicFallback = true;
-                }
-                else if (globalArities.Count == 0)
-                {
-                    // No indexed mixed-arity evidence can contaminate the old name fallback.
-                    allowHeuristicFallback = true;
-                }
+                // The arity stays open, because the line can use a symbol that is not in the index.
+                allowHeuristicFallback = AvailableArities(positionQueries).Count <= 1;
             }
 
             return (new ArityTargetSelection(
@@ -137,17 +140,7 @@ public sealed partial class NavigationTools
         }
 
         using var queries = _manager.OpenQueries();
-        IReadOnlyList<string>? candidateKinds = preferredKinds;
-        List<int> availableArities = queries.SymbolArities(name!, candidateKinds);
-
-        // implementations also supports interface members. Preserve that behavior only when
-        // no type with the requested name exists; types retain the existing precedence.
-        if (!typeOnly && availableArities.Count == 0)
-        {
-            candidateKinds = null;
-            availableArities = queries.SymbolArities(name!);
-        }
-
+        List<int> availableArities = AvailableArities(queries);
         if (arity is { } requestedArity)
         {
             if (availableArities.Count > 0 && !availableArities.Contains(requestedArity))
@@ -165,7 +158,7 @@ public sealed partial class NavigationTools
         }
         else if (availableArities.Count > 1)
         {
-            return (null, ArityAmbiguityResponse(name!, candidateKinds, availableArities, queries));
+            return (null, ArityAmbiguityResponse(name!, targetKinds, availableArities, queries));
         }
         else if (availableArities.Count == 1)
         {
@@ -211,9 +204,11 @@ public sealed partial class NavigationTools
         IReadOnlyList<string>? kinds,
         int arity)
     {
-        List<SymbolHit> hits = queries.SearchSymbols(
+        List<SymbolHit> Named(bool matchCase) => queries.SearchSymbols(
             name, "exact", kinds, 20, includeGenerated: true, arity: arity,
-            language: "cs");
+            language: "cs", matchCase: matchCase);
+        List<SymbolHit> hits = Named(matchCase: true);
+        if (hits.Count == 0) hits = Named(matchCase: false);
         if (hits.Count == 0) return null;
 
         var orphaned = queries.OrphanedPaths(

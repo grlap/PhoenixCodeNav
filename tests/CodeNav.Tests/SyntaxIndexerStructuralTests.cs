@@ -59,11 +59,55 @@ public sealed class SyntaxIndexerStructuralTests
             "11|10|enum_member|None|Mixed|Outer.State|public",
             "12|10|enum_member|Ready|Mixed|Outer.State|public",
             "13|0|record|Payload|Mixed|-|public",
-            "14|13|property|ExplicitProperty|Mixed|Payload|public",
-            "15|0|record_struct|Coordinate|Mixed|-|public",
+            "14|13|property|Value|Mixed|Payload|public",
+            "15|13|property|ExplicitProperty|Mixed|Payload|public",
+            "16|0|record_struct|Coordinate|Mixed|-|public",
+            "17|16|property|X|Mixed|Coordinate|public",
+            "18|16|property|Y|Mixed|Coordinate|public",
         ], ProjectRows(parsed));
+    }
 
-        Assert.DoesNotContain(parsed.Symbols, row => row.Name is "Value" or "X" or "Y");
+    [Fact]
+    public void ParametersOfARecordAreItsPropertiesUnlessItDeclaresThemItself()
+    {
+        ParsedCsFile parsed = ParseAndAssertStructure("""
+            public abstract record Reading<T>(
+                [property: Obsolete, Sample] [Fact] T Value,
+                params
+                    int[] Rest,
+                int Property, int Field, int Other, int) : IReading
+            {
+                public int Property { get; init; } = Property;
+                public int Field = Field;
+                int IReading.Other => Other;
+                void Run(int argument) { }
+            }
+            public class Service(int First) { public class Nested(int Second); }
+            public struct Point(int Third);
+            public record Empty();
+            """);
+
+        Assert.Equal(
+        [
+            "record|Reading|record Reading<T> : IReading|1-11|abstract|-",
+            "property|Value|T Value|2-2|positional|Obsolete;Sample",
+            "property|Rest|int[] Rest|3-4|positional|-",
+            "property|Other|int Other|5-5|positional|-",
+            "property|Property|int Property|7-7|-|-",
+            "field|Field|int Field|8-8|-|-",
+            "property|Other|int IReading.Other|9-9|-|-",
+            "method|Run|void Run(int argument)|10-10|-|-",
+            "class|Service|class Service|12-12|-|-",
+            "class|Nested|class Nested|12-12|-|-",
+            "struct|Point|struct Point|13-13|-|-",
+            "record|Empty|record Empty|14-14|-|-",
+        ], parsed.Symbols.Select(row => $"{row.Kind}|{row.Name}|{row.Signature}|" +
+            $"{row.StartLine}-{row.EndLine}|{row.Modifiers ?? "-"}|{row.AttrMarkers ?? "-"}").ToArray());
+        Assert.False(parsed.HasTestAttributes);
+        // The same declaration for a comparison of two versions of the file.
+        Assert.Equal(parsed.Symbols[1].DeclarationKey,
+            Assert.Single(ParseAndAssertStructure("record Reading<T> { public T Value { get; } }").Symbols,
+                row => row.Name == "Value").DeclarationKey);
     }
 
     [Fact]

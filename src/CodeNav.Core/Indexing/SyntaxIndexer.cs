@@ -23,12 +23,18 @@ public sealed record SymbolRow(
     string? AttrMarkers,        // ';' joined simple attribute names (for test detection etc.)
     string? Modifiers = null,   // space-joined inheritance/lifetime modifiers (static sealed abstract
                                 // virtual override new), null when none — bt7: in deep hierarchies a
-                                // caller needs "override" vs "virtual" to pick the right site
+                                // caller needs "override" vs "virtual" to pick the right site;
+                                // or Positional, for a property that a record parameter declares
     string? Accessors = null,   // "get=public;set=private" — ONLY when an accessor's accessibility
                                 // differs from the member's own (hu7, field twice-asked: the private
                                 // on a setter was invisible); null when uniform or accessor-less
     string? DeclarationKey = null,
-    IReadOnlyList<BaseTypeIdentity>? BaseTypes = null); // v18: direct syntax heads before signature truncation
+    IReadOnlyList<BaseTypeIdentity>? BaseTypes = null) // v18: direct syntax heads before signature truncation
+{
+    /// <summary>In <see cref="Modifiers"/>: the property comes from a parameter of its record, so a
+    /// change to it also changes the constructor.</summary>
+    public const string Positional = "positional";
+}
 
 public sealed record ParsedCsFile(
     string RelPath,
@@ -122,17 +128,8 @@ public static class SyntaxIndexer
                     }
                 case BaseTypeDeclarationSyntax typeDecl:
                     {
-                        string kind = typeDecl switch
-                        {
-                            ClassDeclarationSyntax => "class",
-                            InterfaceDeclarationSyntax => "interface",
-                            StructDeclarationSyntax => "struct",
-                            RecordDeclarationSyntax r =>
-                                r.ClassOrStructKeyword.IsKind(SyntaxKind.StructKeyword) ? "record_struct" : "record",
-                            EnumDeclarationSyntax => "enum",
-                            _ => "type",
-                        };
-                        int arity = (typeDecl as TypeDeclarationSyntax)?.TypeParameterList?.Parameters.Count ?? 0;
+                        string kind = TypeKind(typeDecl);
+                        int arity = Arity(typeDecl);
                         bool partial = typeDecl.Modifiers.Any(SyntaxKind.PartialKeyword);
                         string name = typeDecl.Identifier.ValueText;
                         string? attrs = AttrMarkers(typeDecl.AttributeLists, ref hasTestAttrs);
@@ -150,6 +147,8 @@ public static class SyntaxIndexer
                         string childContainer = container is null ? name : $"{container}.{name}";
                         // Interface members are implicitly public; other type members default to private.
                         string childMemberDefault = kind == "interface" ? "public" : "private";
+                        if (typeDecl is RecordDeclarationSyntax { ParameterList: not null } record)
+                            AddPositionalProperties(symbols, text, record, ord, ns, childContainer);
                         PushMembers(typeDecl, ord, ns, childContainer, childMemberDefault);
                         break;
                     }
@@ -234,6 +233,34 @@ public static class SyntaxIndexer
         bool looksGenerated = FileClassifier.LooksGenerated(relPath, content);
 
         return new ParsedCsFile(relPath, content, lineCount, looksGenerated, hasTestAttrs, symbols);
+    }
+
+    /// <summary>Adds the properties that the compiler creates from the parameters of a record. A
+    /// parameter gets none when the record declares or inherits a member with its name. Only the
+    /// members of this declaration are known here; the others are left to semantic resolution.</summary>
+    private static void AddPositionalProperties(List<SymbolRow> symbols, SourceText text,
+        RecordDeclarationSyntax record, int recordOrdinal, string? ns, string container)
+    {
+        HashSet<string> declared = record.Members.SelectMany(member => member switch
+        {
+            PropertyDeclarationSyntax { ExplicitInterfaceSpecifier: null } property =>
+                [property.Identifier.ValueText],
+            FieldDeclarationSyntax field =>
+                field.Declaration.Variables.Select(variable => variable.Identifier.ValueText),
+            _ => Enumerable.Empty<string>(),
+        }).ToHashSet(StringComparer.Ordinal);
+        foreach (ParameterSyntax parameter in record.ParameterList!.Parameters)
+        {
+            string name = parameter.Identifier.ValueText;
+            if (name.Length == 0 || declared.Contains(name)) continue;
+            bool hasTestAttributes = false;
+            // Without a target, an attribute belongs to the parameter of the constructor.
+            string? attributes = AttrMarkers(SyntaxFactory.List(parameter.AttributeLists.Where(list =>
+                list.Target?.Identifier.IsKind(SyntaxKind.PropertyKeyword) == true)), ref hasTestAttributes);
+            Add(symbols, text, parameter, recordOrdinal, "property", name, ns, container,
+                $"{Compact(parameter.Type?.ToString() ?? "")} {name}", "public", isPartial: false,
+                arity: 0, attributes);
+        }
     }
 
     /// <summary>Exact 1-based line ranges occupied by namespace names (not their bodies).
@@ -436,7 +463,12 @@ public static class SyntaxIndexer
         int ordinal = symbols.Count;
         // Extracted HERE from the declaration node (bt7) so every member/type kind gets them
         // uniformly — namespaces are MemberDeclarationSyntax too but carry no modifiers.
-        string? mods = node is MemberDeclarationSyntax md ? Mods(md.Modifiers) : null;
+        string? mods = node switch
+        {
+            MemberDeclarationSyntax member => Mods(member.Modifiers),
+            ParameterSyntax => SymbolRow.Positional,
+            _ => null,
+        };
         string? accessors = AccessorSplit(node, accessibility);
         string declarationKey = DeclarationKey(node, kind, name, arity);
         symbols.Add(new SymbolRow(
@@ -572,12 +604,75 @@ public static class SyntaxIndexer
                ParamSig(declaration.ParameterList);
     }
 
-    internal static string ConversionOperatorDeclarationKey(
-        ConversionOperatorDeclarationSyntax declaration) =>
-        DeclarationKey(declaration, "operator", ConversionOperatorName(declaration), 0);
+    /// <summary>The identifier at a 1-based position, or null for example for a keyword.</summary>
+    /// <param name="isUse">Whether it is not the name of an indexed declaration, for example a type
+    /// that the declaration uses.</param>
+    internal static string? IdentifierAt(string content, int line, int column, out bool isUse)
+    {
+        isUse = false;
+        SourceText text = SourceText.From(content);
+        if (line < 1 || line > text.Lines.Count) return null;
+        TextSpan span = text.Lines[line - 1].Span;
+        int position = span.Start + column - 1;
+        if (!span.Contains(position)) return null;
+        SyntaxToken token = CSharpSyntaxTree.ParseText(text, ParseOptions).GetRoot().FindToken(position);
+        if (!token.IsKind(SyntaxKind.IdentifierToken)) return null;
+        isUse = DeclarationKey(token.Parent!) is null;
+        return token.ValueText;
+    }
 
-    internal static string OperatorDeclarationKey(OperatorDeclarationSyntax declaration) =>
-        DeclarationKey(declaration, "operator", OperatorName(declaration), 0);
+    /// <summary>The full name of the innermost namespace among the enclosing nodes of a node.</summary>
+    internal static string NamespaceName(IEnumerable<SyntaxNode> enclosing) =>
+        string.Join('.', enclosing.OfType<BaseNamespaceDeclarationSyntax>().Reverse()
+            .Select(scope => scope.Name.ToString()));
+
+    private static string TypeKind(BaseTypeDeclarationSyntax type) => type switch
+    {
+        ClassDeclarationSyntax => "class",
+        InterfaceDeclarationSyntax => "interface",
+        StructDeclarationSyntax => "struct",
+        RecordDeclarationSyntax record =>
+            record.ClassOrStructKeyword.IsKind(SyntaxKind.StructKeyword) ? "record_struct" : "record",
+        EnumDeclarationSyntax => "enum",
+        _ => "type",
+    };
+
+    internal static int Arity(BaseTypeDeclarationSyntax type) =>
+        (type as TypeDeclarationSyntax)?.TypeParameterList?.Parameters.Count ?? 0;
+
+    /// <summary>The declaration key that the index stores for a declaration, or null for a node that is
+    /// not in the index.</summary>
+    internal static string? DeclarationKey(SyntaxNode node) => node switch
+    {
+        BaseNamespaceDeclarationSyntax scope => DeclarationKey(scope, "namespace",
+            NamespaceName(scope.AncestorsAndSelf()), 0),
+        BaseTypeDeclarationSyntax type => DeclarationKey(type, TypeKind(type),
+            type.Identifier.ValueText, Arity(type)),
+        DelegateDeclarationSyntax declaration => DeclarationKey(declaration, "delegate",
+            declaration.Identifier.ValueText, declaration.TypeParameterList?.Parameters.Count ?? 0),
+        EnumMemberDeclarationSyntax member => DeclarationKey(member, "enum_member",
+            member.Identifier.ValueText, 0),
+        VariableDeclaratorSyntax { Parent.Parent: FieldDeclarationSyntax field } variable =>
+            DeclarationKey(field, "field", variable.Identifier.ValueText, 0),
+        MethodDeclarationSyntax method => DeclarationKey(method, "method",
+            method.Identifier.ValueText, method.TypeParameterList?.Parameters.Count ?? 0),
+        ConstructorDeclarationSyntax constructor => DeclarationKey(constructor, "constructor",
+            constructor.Identifier.ValueText, 0),
+        PropertyDeclarationSyntax property => DeclarationKey(property, "property",
+            property.Identifier.ValueText, 0),
+        ParameterSyntax { Parent.Parent: RecordDeclarationSyntax } parameter => DeclarationKey(parameter,
+            "property", parameter.Identifier.ValueText, 0),
+        IndexerDeclarationSyntax indexer => DeclarationKey(indexer, "indexer", "this[]", 0),
+        EventDeclarationSyntax declaration => DeclarationKey(declaration, "event",
+            declaration.Identifier.ValueText, 0),
+        VariableDeclaratorSyntax { Parent.Parent: EventFieldDeclarationSyntax field } variable =>
+            DeclarationKey(field, "event", variable.Identifier.ValueText, 0),
+        OperatorDeclarationSyntax declaration => DeclarationKey(declaration, "operator",
+            OperatorName(declaration), 0),
+        ConversionOperatorDeclarationSyntax conversion => DeclarationKey(conversion, "operator",
+            ConversionOperatorName(conversion), 0),
+        _ => null,
+    };
 
     private static string ParamSig(BaseParameterListSyntax? list)
     {

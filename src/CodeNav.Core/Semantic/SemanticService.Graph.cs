@@ -26,7 +26,8 @@ public sealed partial class SemanticService
     public async Task<(List<SemanticCaller>? Result, ClusterCoverage? Coverage,
         List<string>? SkippedCandidateProjects, List<string>? OutOfGraphCandidates,
         bool ProjectModelUnproven, bool UnresolvedSites, string? FailReason)> CallersAsync(
-        string path, int line, int? column, string? nameHint, int maxProjects, int timeoutMs)
+        string path, int line, int? column, string? nameHint, int maxProjects, int timeoutMs,
+        string? declarationIdentity = null)
     {
         using var cts = new CancellationTokenSource(Math.Clamp(timeoutMs, 500, 120000));
         bool clusterLoadInProgress = true;
@@ -47,7 +48,8 @@ public sealed partial class SemanticService
             deferredRetentionPending = true;
             var (ownerLease, symbolA, positionProject, ownerCoverage) = await LoadOwnerAndResolveAsync(
                 path, line, column, nameHint, cts.Token, indexSnapshot.Queries,
-                statsBox: ownerBox, deferRetentionEviction: true).ConfigureAwait(false);
+                statsBox: ownerBox, deferRetentionEviction: true,
+                declarationIdentity: declarationIdentity).ConfigureAwait(false);
             using var ownerOperation = ownerLease;
             clusterLoadInProgress = false;
             loadMs = swOp.ElapsedMilliseconds; // review q2: progressive stamp (see references)
@@ -65,6 +67,7 @@ public sealed partial class SemanticService
                 await LoadScanSetAndResolveAsync(
                 symbolA.Name, owningProject, positionProject, path, line, column, nameHint, maxProjects,
                 indexSnapshot.Queries, cts.Token, statsBox: scanBox,
+                declarationIdentity: declarationIdentity,
                 projectScope: ReferenceProjectScopeOf(ownerLease.Solution, symbolA, owningProject,
                     indexSnapshot.Queries, cts.Token)).ConfigureAwait(false);
             deferredRetentionPending = false;
@@ -210,7 +213,8 @@ public sealed partial class SemanticService
 
     public async Task<(List<SemanticCallee>? Result, ClusterCoverage? Coverage,
         bool ProjectModelUnproven, bool UnresolvedSites, string? FailReason)> CalleesAsync(
-        string path, int line, int? column, string? nameHint, int timeoutMs)
+        string path, int line, int? column, string? nameHint, int timeoutMs,
+        string? declarationIdentity = null)
     {
         using var cts = new CancellationTokenSource(Math.Clamp(timeoutMs, 500, 120000));
         bool loadCompleted = false; // t2b: cold-cluster warm-up vs real scan timeout
@@ -227,7 +231,7 @@ public sealed partial class SemanticService
             }
             var (ownerLease, symbol, owningProject, coverage) = await LoadOwnerAndResolveAsync(
                 path, line, column, nameHint, cts.Token, indexSnapshot.Queries,
-                statsBox: ownerBox).ConfigureAwait(false);
+                statsBox: ownerBox, declarationIdentity: declarationIdentity).ConfigureAwait(false);
             using var ownerOperation = ownerLease;
             Solution? solution = ownerLease?.Solution;
             loadCompleted = true;
@@ -308,7 +312,8 @@ public sealed partial class SemanticService
         List<string>? SkippedCandidateProjects, string? FailReason)> TypeHierarchyAsync(
         string path, int line, int? column, string? nameHint, int maxProjects, int timeoutMs,
         int? arityHint = null,
-        SemanticColdStartTimingBox? coldStartTiming = null)
+        SemanticColdStartTimingBox? coldStartTiming = null,
+        string? declarationIdentity = null)
     {
         coldStartTiming ??= new SemanticColdStartTimingBox();
         using var cts = new CancellationTokenSource(Math.Clamp(timeoutMs, 500, 120000));
@@ -334,7 +339,7 @@ public sealed partial class SemanticService
             var (ownerLease, symbolA, positionProject, ownerCoverage) = await LoadOwnerAndResolveAsync(
                 path, line, column, nameHint, cts.Token, indexSnapshot.Queries, arityHint,
                 statsBox: ownerBox, deferRetentionEviction: true,
-                coldStartTiming: coldStartTiming)
+                declarationIdentity: declarationIdentity, coldStartTiming: coldStartTiming)
                 .ConfigureAwait(false);
             using var ownerOperation = ownerLease;
             clusterLoadInProgress = false;
@@ -397,6 +402,7 @@ public sealed partial class SemanticService
                 symbolA.Name, owningProject, positionProject, path, line, column, nameHint, maxProjects,
                 indexSnapshot.Queries, cts.Token, implementerSeeds, arityHint,
                 statsBox: scanBox, planStatsBox: planning.ScanSet,
+                declarationIdentity: declarationIdentity,
                 coldStartTiming: coldStartTiming).ConfigureAwait(false);
             deferredRetentionPending = false;
             using var scanOperation = scanLease;

@@ -9,14 +9,14 @@
     "resolvedPackageDllCount": 0
   },
   "countsProvenance": "fresh_normal_mcp_startup_friend_assembly_authority_correction_with_exact_public_method_canary",
-  "countsProvenanceDetail": "Pinned inputs are parent gitlink and checkout commit e7680f251b8fc52a0ba7108906c0e40ff3263a32, Microsoft.NETFramework.ReferenceAssemblies.net472 1.0.3 copied from the normal solution restore into the exact gate fixture, and a verified-empty per-run NUGET_PACKAGES root. The gate requires database-absent startupBuildReason startup_missing, semantic frameworkRefsAvailable true, frameworkRefsSource equal to the exact gate fixture, and resolvedPackageDllCount 0. Under those inputs it expects 47 compiler-bound ICompilationFactoryService references across 7 projects. Coverage names Microsoft.CodeAnalysis.Workspaces as unproven, because an unread import may add friends to it. References, implementations, and type_hierarchy are exact all the same: every project that they search is a friend that the Roslyn project files name. The public GetOpenDocumentIds canary independently proves exact non-partial references with 22 sites across 5 projects and returned sample order. These are all C# calls in the checkout; the 13 sites in Microsoft.CodeAnalysis.CSharp.EditorFeatures.UnitTests bind only when the projects that declare the test workspace types are loaded with it. Fresh isolated indexes are created every run without restoring the external checkout, repairing a prior index, or changing this baseline automatically.",
+  "countsProvenanceDetail": "Pinned inputs are parent gitlink and checkout commit e7680f251b8fc52a0ba7108906c0e40ff3263a32, Microsoft.NETFramework.ReferenceAssemblies.net472 1.0.3 copied from the normal solution restore into the exact gate fixture, and a verified-empty per-run NUGET_PACKAGES root. The gate requires database-absent startupBuildReason startup_missing, semantic frameworkRefsAvailable true, frameworkRefsSource equal to the exact gate fixture, and resolvedPackageDllCount 0. Under those inputs it expects 47 compiler-bound ICompilationFactoryService references across 7 projects. Coverage names Microsoft.CodeAnalysis.Workspaces as unproven, because an unread import may add friends to it. References, implementations, and type_hierarchy are exact all the same: every project that they search is a friend that the Roslyn project files name. The public GetOpenDocumentIds canary independently proves exact non-partial references with 22 sites across 5 projects and returned sample order. These are all C# calls in the checkout; the 13 sites in Microsoft.CodeAnalysis.CSharp.EditorFeatures.UnitTests bind only when the projects that declare the test workspace types are loaded with it. Since index schema 44, the symbol count contains 1186 properties that records declare as parameters. Fresh isolated indexes are created every run without restoring the external checkout, repairing a prior index, or changing this baseline automatically.",
   "counts": {
     "projects": 351,
     "solutions": 38,
     "csFiles": 17098,
     "fsFiles": 2,
     "fsProjects": 1,
-    "symbols": 354342,
+    "symbols": 355528,
     "orphanedFiles": 2222
   },
   "target": {

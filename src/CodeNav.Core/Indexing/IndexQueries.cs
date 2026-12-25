@@ -848,24 +848,31 @@ public sealed partial class IndexQueries : IDisposable
     public List<SymbolHit> SearchSymbols(string query, string mode, IReadOnlyList<string>? kinds, int limit,
         bool includeGenerated = false, int offset = 0,
         string? pathGlob = null, IReadOnlyList<string>? excludePaths = null, string? ns = null,
-        int? arity = null, string? language = null)
+        int? arity = null, string? language = null, bool includePositional = true,
+        bool matchCase = false)
     {
         string esc = EscapeLike(query);
-        string pattern = mode switch
-        {
-            "exact" => esc,
-            "prefix" => esc + "%",
-            _ => "%" + esc + "%",
-        };
-
         var args = new List<(string, object)>
         {
-            ("$pat", pattern), ("$q", query), ("$pre", esc + "%"), ("$lim", limit), ("$off", offset),
+            ("$q", query), ("$pre", esc + "%"), ("$lim", limit), ("$off", offset),
         };
-        var where = new System.Text.StringBuilder("WHERE s.name LIKE $pat ESCAPE '\\'");
+        var where = new System.Text.StringBuilder("WHERE s.name ");
+        if (mode == "exact")
+        {
+            // Not a LIKE pattern: SQLite refuses a long one as soon as it compares it with a row,
+            // and whether it does that depends on the query plan.
+            where.Append("= $q COLLATE NOCASE");
+        }
+        else
+        {
+            where.Append("LIKE $pat ESCAPE '\\'");
+            args.Add(("$pat", mode == "prefix" ? esc + "%" : "%" + esc + "%"));
+        }
         string kindFilter = KindFilter(kinds);
         if (kindFilter.Length > 0) where.Append(' ').Append(kindFilter);
         if (!includeGenerated) where.Append(" AND f.is_generated = 0");
+        if (!includePositional) where.Append($" AND s.modifiers IS NOT '{SymbolRow.Positional}'");
+        if (matchCase) where.Append(" AND s.name = $q COLLATE BINARY");
         if (!string.IsNullOrEmpty(language))
         {
             where.Append(" AND f.lang = $language");
@@ -901,7 +908,8 @@ public sealed partial class IndexQueries : IDisposable
                    THEN 0
                    WHEN s.name = $q COLLATE NOCASE THEN 1
                    ELSE 2 END,
-              f.is_generated, length(s.name), s.name, f.path, s.id
+              f.is_generated, length(s.name), s.name,
+              s.modifiers IS '{SymbolRow.Positional}', f.path, s.id
             LIMIT $lim OFFSET $off
             """,
             ReadSymbol,
@@ -972,21 +980,25 @@ public sealed partial class IndexQueries : IDisposable
             args.ToArray());
     }
 
-    /// <summary>Distinct generic arities for exact-name declarations. This is syntax-index
-    /// authority, not FTS evidence; callers use it to refuse a bare name that would merge
-    /// <c>Foo</c>, <c>Foo&lt;T&gt;</c>, and <c>Foo&lt;T1,T2&gt;</c>.</summary>
-    public List<int> SymbolArities(string name, IReadOnlyList<string>? kinds = null)
+    /// <summary>Distinct kinds and generic arities of the C# declarations with exactly this name. This
+    /// is syntax-index authority, not FTS evidence; callers use it to refuse a bare name that would
+    /// merge <c>Foo</c>, <c>Foo&lt;T&gt;</c>, and <c>Foo&lt;T1,T2&gt;</c>. Declarations in another case
+    /// count only when the name does not exist as it is written.</summary>
+    public List<(string Kind, int Arity)> SymbolArities(string name, IReadOnlyList<string>? kinds)
     {
         if (string.IsNullOrEmpty(name)) return new();
-        string kindFilter = KindFilter(kinds);
         return Query(
             $"""
-            SELECT DISTINCT s.arity
-            FROM symbols s
-            WHERE s.name = $n COLLATE NOCASE {kindFilter}
-            ORDER BY s.arity
+            WITH named AS (
+                SELECT DISTINCT s.kind, s.arity, s.name = $n COLLATE BINARY AS is_written
+                FROM symbols s JOIN files f ON f.id = s.file_id
+                WHERE s.name = $n COLLATE NOCASE AND f.lang = 'cs' {KindFilter(kinds)}
+            )
+            SELECT kind, arity FROM named
+            WHERE is_written = (SELECT MAX(is_written) FROM named)
+            ORDER BY arity, kind
             """,
-            r => r.GetInt32(0),
+            r => (r.GetString(0), r.GetInt32(1)),
             ("$n", name));
     }
 
@@ -1019,7 +1031,7 @@ public sealed partial class IndexQueries : IDisposable
                     WHERE preceding.file_id = s.file_id AND preceding.start_line = s.start_line AND preceding.id <= s.id)
             FROM symbols s JOIN files f ON f.id = s.file_id
             WHERE f.path = $p
-            ORDER BY s.start_line, s.end_line DESC
+            ORDER BY s.start_line, s.end_line DESC, s.id
             """,
             ReadSymbol, ("$p", filePath));
     }
@@ -1053,7 +1065,7 @@ public sealed partial class IndexQueries : IDisposable
                     WHERE preceding.file_id = s.file_id AND preceding.start_line = s.start_line AND preceding.id <= s.id)
             FROM symbols s JOIN files f ON f.id = s.file_id
             WHERE f.path = $p AND ({string.Join(" OR ", predicates)})
-            ORDER BY s.start_line, s.end_line DESC
+            ORDER BY s.start_line, s.end_line DESC, s.id
             """,
             ReadSymbol, args.ToArray());
     }
@@ -1104,18 +1116,33 @@ public sealed partial class IndexQueries : IDisposable
         return hits.Count > 0 ? hits[0] : null;
     }
 
+    /// <summary>Selects this C# declaration in semantic resolution, also among others on its line.</summary>
+    public string DeclarationIdentityOf(SymbolHit declaration)
+    {
+        var containingTypes = new List<SymbolHit>();
+        SymbolHit current = declaration;
+        while (current.ParentId is { } id && SymbolById(id) is { Kind: not "namespace" } type)
+        {
+            containingTypes.Add(type);
+            current = type;
+        }
+        return DeclarationIdentity.Of(declaration, containingTypes);
+    }
+
     /// <summary>Innermost symbol containing the line — the single-query flavor of
-    /// <see cref="SymbolAt"/> (no ancestor walk), cheap enough to decorate search hits.</summary>
+    /// <see cref="SymbolAt"/> (no ancestor walk), cheap enough to decorate search hits. The
+    /// line of a record parameter means the record: its first line often holds parameters, too.</summary>
     public SymbolHit? InnermostSymbolAt(string filePath, int line)
     {
         var hits = Query(
-            """
+            $"""
             SELECT s.id, s.kind, s.name, s.ns, s.container, s.signature, s.accessibility,
                    s.start_line, s.end_line, s.is_partial, s.attr_markers, f.path, f.is_generated, s.parent_id, s.arity, s.modifiers, s.accessors, s.declaration_key, f.hash,
                    (SELECT COUNT(*) - 1 FROM symbols preceding
                     WHERE preceding.file_id = s.file_id AND preceding.start_line = s.start_line AND preceding.id <= s.id)
             FROM symbols s JOIN files f ON f.id = s.file_id
             WHERE f.path = $p AND s.start_line <= $l AND s.end_line >= $l
+              AND s.modifiers IS NOT '{SymbolRow.Positional}'
             ORDER BY (s.end_line - s.start_line), s.start_line DESC
             LIMIT 1
             """,
@@ -1127,7 +1154,7 @@ public sealed partial class IndexQueries : IDisposable
     /// <summary>Innermost enclosing symbol per (path, line), batched: search_text decorated up to a
     /// full page (~100 hits) with one InnermostSymbolAt point query EACH — this replaces the N+1 with
     /// chunked grouped queries and an in-memory innermost pick (smallest span, then latest start,
-    /// mirroring InnermostSymbolAt's ORDER BY). Keys absent from the result had no enclosing symbol.</summary>
+    /// mirroring InnermostSymbolAt). Keys absent from the result had no enclosing symbol.</summary>
     public Dictionary<(string Path, int Line), SymbolHit> InnermostSymbolsAt(
         IReadOnlyCollection<(string Path, int Line)> keys)
     {
@@ -1151,7 +1178,7 @@ public sealed partial class IndexQueries : IDisposable
                        (SELECT COUNT(*) - 1 FROM symbols preceding
                         WHERE preceding.file_id = s.file_id AND preceding.start_line = s.start_line AND preceding.id <= s.id)
                 FROM symbols s JOIN files f ON f.id = s.file_id
-                WHERE {string.Join(" OR ", clauses)}
+                WHERE ({string.Join(" OR ", clauses)}) AND s.modifiers IS NOT '{SymbolRow.Positional}'
                 """,
                 ReadSymbol, args.ToArray());
             foreach (var sym in rows)
@@ -1723,6 +1750,33 @@ public sealed partial class IndexQueries : IDisposable
             ("$container", container ?? (object)DBNull.Value), ("$arity", arity),
             ("$limit", Math.Clamp(limit, 1, 10_000)));
     }
+
+    /// <summary>The files that declare a property or a field with this name in a record or in one of
+    /// its base records. The index knows a base only by its name, so it can be another record with that
+    /// name.</summary>
+    public List<string> FilesDeclaringInRecord(string member, string? ns, string record, int arity) =>
+        Query(
+        """
+        WITH RECURSIVE records(id, file_id) AS (
+            SELECT id, file_id FROM symbols
+            WHERE name = $name COLLATE NOCASE AND kind IN ('record','record_struct') AND ns IS $ns
+              AND COALESCE(container || '.', '') || name = $record AND arity = $arity
+            UNION
+            SELECT base.id, base.file_id
+            FROM records
+            JOIN type_base_edges edge
+              ON edge.file_id = records.file_id AND edge.derived_symbol_id = records.id
+            JOIN symbols base ON base.kind = 'record' AND base.arity = edge.base_arity
+              AND base.name = edge.base_name COLLATE NOCASE
+        )
+        SELECT DISTINCT f.path
+        FROM symbols s JOIN files f ON f.id = s.file_id JOIN records ON records.id = s.parent_id
+        WHERE s.name = $member COLLATE NOCASE AND s.name = $member COLLATE BINARY
+          AND s.kind IN ('property','field')
+        ORDER BY f.path
+        """,
+        r => r.GetString(0), ("$member", member), ("$ns", ns ?? (object)DBNull.Value),
+        ("$record", record), ("$name", record[(record.LastIndexOf('.') + 1)..]), ("$arity", arity));
 
     public List<ProjectRow> ProjectsContaining(string filePath)
     {
