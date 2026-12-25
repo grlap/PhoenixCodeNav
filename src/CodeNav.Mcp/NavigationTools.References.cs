@@ -396,13 +396,8 @@ public sealed partial class NavigationTools
                             ? $"User-defined conversion reference enumeration is incomplete; {result.TotalLocations} compiler-reported locations across {groups0.Count} projects ({mix0}) are a lower bound."
                             : $"User-defined conversion reference enumeration is incomplete, and project-model uncertainty prevents a directional count guarantee; {result.TotalLocations} compiler-reported locations across {groups0.Count} projects ({mix0})."
                         : $"{atLeast}{result.TotalLocations} {(indexedConfidence ? "compiler-resolved candidate" : "exact")} references across {groups0.Count} projects ({mix0}).";
-                    var boundedOutOfGraph = new List<(string Value, bool Truncated)>();
-                    foreach (string project in result.OutOfGraphCandidates ?? [])
-                    {
-                        string bounded = Json.JsonStringPrefix(project, 512,
-                            out bool identityTruncated);
-                        boundedOutOfGraph.Add((bounded, identityTruncated));
-                    }
+                    List<(string Value, bool Truncated)> boundedOutOfGraph =
+                        BoundedProjectNames(result.OutOfGraphCandidates);
                     return Json.WithCompleteSemanticIdentity(
                         Json.WithAuxiliaryListsBudget(groups0,
                         result.SkippedCandidateProjects, boundedOutOfGraph,

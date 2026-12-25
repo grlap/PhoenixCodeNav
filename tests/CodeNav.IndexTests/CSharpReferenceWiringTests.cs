@@ -325,6 +325,72 @@ public sealed class CSharpReferenceWiringTests
         });
     }
 
+    [Theory]
+    // The tool uses its own project's Api and, through the reference that is left out, A's helper.
+    [InlineData("M:B.Api.Run", 1)]
+    [InlineData("M:A.Helper.Help", 0)]
+    public void ProjectThatLostAReferenceToACycleIsNamedInAnInexactAnswer(string documentationId,
+        int found)
+    {
+        WithFiles(
+        [
+            ("A/A.csproj", Project("net10.0", "", ReferenceTo("B"))),
+            ("A/Helper.cs", "namespace A { public class Helper { public static void Help() { } } }"),
+            ("B/B.csproj", Project("net10.0", "", "")),
+            ("B/Api.cs", "namespace B { public class Api { public static void Run() { } } }"),
+            ("Tools/B.csproj", Project("net10.0", "", ReferenceTo("A"))),
+            ("Tools/Tool.cs", "namespace B { public class Tool { void Start() { Api.Run(); A.Helper.Help(); } } }"),
+        ], (tools, manager) =>
+        {
+            JsonElement result = SemanticRetry.ParseWithRetry(() =>
+                    tools.References(documentationCommentId: documentationId, timeoutMs: 60000),
+                json => json.TryGetProperty("totalReferences", out _), "references");
+            Assert.Equal(found, result.GetProperty("totalReferences").GetInt32());
+            Assert.Equal("indexed", Confidence(result));
+            Assert.True(result.GetProperty("partial").GetBoolean());
+            Assert.Equal("project_model_unproven", result.GetProperty("partialReason").GetString());
+            Assert.Equal(["dependency_inputs_unproven:A", "project_reference_cycle:B"],
+                result.GetProperty("coverage").GetProperty("unprovenCompilerInputs")
+                    .EnumerateArray().Select(group => group.GetProperty("cause").GetString() + ":" +
+                        string.Join(',', group.GetProperty("projects").EnumerateArray())));
+
+            // The record of an earlier attempt can be there first.
+            JsonElement operation = default;
+            Assert.True(SpinWait.SpinUntil(() => TryReadLastReferences(manager.WorkspaceRoot,
+                    out operation) && operation.GetProperty("result").GetString() == "partial", 10000),
+                $"no partial references record reached telemetry, the last one is {operation}");
+            Assert.Equal("project_model_unproven", operation.GetProperty("reason").GetString());
+        });
+    }
+
+    private static bool TryReadLastReferences(string root, out JsonElement operation)
+    {
+        operation = default;
+        string directory = Path.Combine(root, ".codenav", "telemetry");
+        // The writer runs in the background and creates the directory with its first record.
+        if (!Directory.Exists(directory)) return false;
+        foreach (string path in Directory.EnumerateFiles(directory, "phoenix-*.jsonl"))
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite);
+            using var reader = new StreamReader(stream);
+            while (reader.ReadLine() is { } line)
+            {
+                if (!line.Contains("\"semanticOp\"", StringComparison.Ordinal) ||
+                    !line.Contains("\"references\"", StringComparison.Ordinal)) continue;
+                try
+                {
+                    operation = JsonDocument.Parse(line).RootElement.Clone();
+                }
+                catch (JsonException)
+                {
+                    // The writer has not finished this line.
+                }
+            }
+        }
+        return operation.ValueKind == JsonValueKind.Object;
+    }
+
     [Fact]
     public async Task ReferencesDoNotDependOnWhatEarlierCallsLoaded()
     {

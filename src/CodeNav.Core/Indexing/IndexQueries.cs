@@ -2352,21 +2352,6 @@ public sealed partial class IndexQueries : IDisposable
         return map;
     }
 
-    /// <summary>Project name → whether every physical project row with that logical name is a
-    /// test project. This is the conservative name-keyed filter for mixed-language scan plans:
-    /// a production C# project must not be hidden by a same-name F# test project.</summary>
-    public Dictionary<string, bool> AllProjectTestOnlyFlags()
-    {
-        var map = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, isTest) in Query(
-                     "SELECT name, is_test FROM projects",
-                     r => (Name: r.GetString(0), IsTest: r.GetBoolean(1))))
-        {
-            map[name] = isTest && (!map.TryGetValue(name, out bool current) || current);
-        }
-        return map;
-    }
-
     internal List<string> FSharpProjectFiles(long projectId, CancellationToken cancellationToken) =>
         QueryCancellable("""
             SELECT f.path FROM compile_items ci JOIN files f ON f.id = ci.file_id
@@ -3082,14 +3067,19 @@ public sealed partial class IndexQueries : IDisposable
     }
 
     /// <summary>All transitive dependent project names (upstream closure), target excluded.</summary>
-    public HashSet<string> DependentClosure(string projectName)
+    public HashSet<string> DependentClosure(string projectName) => DependentClosure([projectName]);
+
+    /// <summary>All projects that depend on one of these. The closure contains one of these only if it
+    /// depends on another.</summary>
+    public HashSet<string> DependentClosure(IReadOnlyCollection<string> projectNames,
+        CancellationToken cancellationToken = default)
     {
-        var edges = ProjectGraphEdges();
+        var edges = ProjectGraphEdges(cancellationToken);
         var closure = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var stack = new Stack<string>();
-        stack.Push(projectName);
+        var stack = new Stack<string>(projectNames);
         while (stack.Count > 0)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var node = stack.Pop();
             if (edges.Upstream.TryGetValue(node, out var dependents))
             {

@@ -1127,7 +1127,8 @@ public sealed partial class SemanticService : IDisposable
                     includeTests: includeTests,
                     planStatsBox: planning.ScanSet,
                     declarationKeyHint: declarationKeyHint,
-                    scanAllDependents: userDefinedConversion,
+                    projectScope: ReferenceProjectScopeOf(ownerLease.Solution, symbolA,
+                        owningProject, indexSnapshot.Queries, cts.Token),
                     coldStartTiming: coldStartTiming).ConfigureAwait(false);
             }
             var (scanLease, symbol, coverage, skipped, outOfGraph,
@@ -2654,7 +2655,7 @@ public sealed partial class SemanticService : IDisposable
         bool includeGenerated = true, bool includeTests = true,
         ScanPlanStatsBox? planStatsBox = null,
         string? declarationKeyHint = null,
-        bool scanAllDependents = false,
+        ReferenceProjectScope? projectScope = null,
         SemanticColdStartTimingBox? coldStartTiming = null)
     {
         bool capturePlan = planStatsBox is not null;
@@ -2665,6 +2666,7 @@ public sealed partial class SemanticService : IDisposable
         int seedProjectCount = 0;
         int candidateProjectCount = 0;
         int selectedProjectCount = 0;
+        bool onlyDeclaringProject = projectScope is { OnlyDeclaringProject: true };
         List<string> skipped = [];
         var outOfGraph = new List<string>();
         var outOfGraphSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2677,7 +2679,11 @@ public sealed partial class SemanticService : IDisposable
             long dependentStarted = capturePlan ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             try
             {
-                dependents = q.DependentClosure(owningProject);
+                IReadOnlyList<string> declaring = projectScope?.DeclaringProjects ?? [owningProject];
+                dependents = onlyDeclaringProject
+                    ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                    : q.DependentClosure(declaring, ct);
+                dependents.UnionWith(declaring);
             }
             finally
             {
@@ -2687,7 +2693,6 @@ public sealed partial class SemanticService : IDisposable
                         System.Diagnostics.Stopwatch.GetTimestamp() - dependentStarted;
                 }
             }
-            dependents.Add(owningProject);
             int budget = NormalizeCandidateProjectBudget(maxProjects);
 
             var chosenSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2697,7 +2702,7 @@ public sealed partial class SemanticService : IDisposable
             // they carry the answer even though they rank low on raw name-mention frequency (a class
             // names the interface once, while heavy consumers name it dozens of times and would
             // otherwise exhaust the budget first, leaving the implementers unloaded).
-            var orderedSeeds = (prioritySeeds ?? [])
+            var orderedSeeds = (onlyDeclaringProject ? [] : prioritySeeds ?? [])
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             seedProjectCount = orderedSeeds.Count;
@@ -2724,48 +2729,14 @@ public sealed partial class SemanticService : IDisposable
             // consumers, so this residue is reflection-loaded plugins / config-wired consumers:
             // projects that mention the name but have no graph path to the declarer. Retain all of
             // them until after the loaded-solution filter; only the public sample is capped.
-            var candidates = new List<(string Project, int FileCount)>();
-            if (scanAllDependents)
+            var candidates = new List<string>();
+            long candidateStarted = capturePlan ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            try
             {
-                // Conversion uses carry no searchable method name (the compiler symbol is
-                // op_Implicit/op_Explicit while source sites can be just an assignment or cast).
-                // Once phase 1 proves the target is a conversion, scan every dependent within the
-                // caller's explicit project budget and disclose any omitted dependents through the
-                // existing skipped/partial contract. This applies equally to handles and position
-                // routes; name-based discovery cannot find implicit conversion sites.
-                Dictionary<string, bool>? projectTestFlags = includeTests
-                    ? null
-                    : q.AllProjectTestOnlyFlags();
-                string[] eligibleDependents = dependents
-                    .Where(project => includeTests ||
-                                      project.Equals(owningProject,
-                                          StringComparison.OrdinalIgnoreCase) ||
-                                      !projectTestFlags!.GetValueOrDefault(project))
-                    .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
-                foreach (string project in eligibleDependents)
-                {
-                    Consider(project);
-                }
-                candidateProjectCount = eligibleDependents.Length;
-            }
-            else
-            {
-                List<SemanticTextCandidateProject> discoveredCandidates;
-                long candidateStarted = capturePlan ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-                try
-                {
-                    discoveredCandidates = q.CandidateProjectsForName(symbolName, ct,
+                List<SemanticTextCandidateProject> discoveredCandidates = onlyDeclaringProject
+                    ? []
+                    : q.CandidateProjectsForName(projectScope?.WrittenName ?? symbolName, ct,
                         includeGenerated, includeTests);
-                }
-                finally
-                {
-                    if (capturePlan)
-                    {
-                        candidateDiscoveryTicks +=
-                            System.Diagnostics.Stopwatch.GetTimestamp() - candidateStarted;
-                    }
-                }
                 candidateProjectCount = discoveredCandidates.Count;
                 foreach (var c in discoveredCandidates)
                 {
@@ -2779,12 +2750,38 @@ public sealed partial class SemanticService : IDisposable
                         continue;
                     }
                     if (dependents.Contains(c.Project))
-                        candidates.Add((c.Project, c.FileCount));
+                        candidates.Add(c.Project);
                     else if (!chosenSet.Contains(c.Project)) AddOutOfGraph(c.Project);
                 }
-                foreach (var c in candidates)
-                    Consider(c.Project);
+                if (projectScope is not null)
+                {
+                    // Every other dependent can use the member without a trace in its text. They come
+                    // last, for callers that limit the number of projects.
+                    foreach (ProjectRow project in q.AllProjects(ct))
+                    {
+                        bool declares = project.Name.Equals(owningProject,
+                            StringComparison.OrdinalIgnoreCase);
+                        if (!dependents.Contains(project.Name) ||
+                            !declares && !includeTests && project.IsTest) continue;
+                        if (project.Language.Equals("cs", StringComparison.OrdinalIgnoreCase))
+                            candidates.Add(project.Name);
+                        else if (!declares && !projectScope.OnlyCSharpOmitsName)
+                            unsupportedCandidatePaths.Add(project.Path);
+                    }
+                    candidateProjectCount = candidates.Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Count();
+                }
             }
+            finally
+            {
+                if (capturePlan)
+                {
+                    candidateDiscoveryTicks +=
+                        System.Diagnostics.Stopwatch.GetTimestamp() - candidateStarted;
+                }
+            }
+            foreach (string project in candidates)
+                Consider(project);
             foreach (string project in orderedSeeds.Where(project => !dependents.Contains(project)))
             {
                 Consider(project);
@@ -2839,6 +2836,7 @@ public sealed partial class SemanticService : IDisposable
         SemanticSolutionLease lease = await Workspace
             .EnsureLoadedAsync(scanSet, ct, ensureReferenceTo: new[] { owningProject },
                 statsBox: statsBox).ConfigureAwait(false);
+        ReferenceProjectScope widerScope;
         try
         {
             Solution solution = lease.Solution;
@@ -2884,16 +2882,34 @@ public sealed partial class SemanticService : IDisposable
             var symbol = await ResolveInSolutionAsync(
                 solution, positionProject, WorkspacePaths.Normalize(path), line, column, nameHint, ct,
                 arityHint, declarationKeyHint, coldStartTiming).ConfigureAwait(false);
-            // The project of the question is searched even when the budget leaves it out.
-            return (lease, symbol, coverage, skipped, outOfGraph,
-                [.. potentialAccessingProjects.Union([positionProject],
-                    StringComparer.OrdinalIgnoreCase)]);
+            string[] declaring = projectScope is null || onlyDeclaringProject || symbol is null
+                ? []
+                :
+                [
+                    .. projectScope.DeclaringProjects.Union(
+                        await ProjectsOfInterfacesOfDerivedTypesAsync(symbol, lease, owningProject, ct)
+                            .ConfigureAwait(false), StringComparer.OrdinalIgnoreCase),
+                ];
+            if (declaring.Length <= (projectScope?.DeclaringProjects.Count ?? 0))
+            {
+                // The project of the question is searched even when the budget leaves it out.
+                return (lease, symbol, coverage, skipped, outOfGraph,
+                    [.. potentialAccessingProjects.Union([positionProject],
+                        StringComparer.OrdinalIgnoreCase)]);
+            }
+            widerScope = projectScope! with { DeclaringProjects = declaring };
         }
         catch
         {
             lease.Dispose();
             throw;
         }
+
+        lease.Dispose();
+        return await LoadScanSetAndResolveAsync(symbolName, owningProject, positionProject, path, line,
+            column, nameHint, maxProjects, q, ct, prioritySeeds, arityHint, statsBox, includeGenerated,
+            includeTests, planStatsBox, declarationKeyHint, widerScope, coldStartTiming)
+            .ConfigureAwait(false);
 
         static double TicksToMs(long ticks) =>
             ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;

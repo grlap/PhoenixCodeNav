@@ -24,8 +24,8 @@ public sealed record SemanticTypeHierarchy(
 public sealed partial class SemanticService
 {
     public async Task<(List<SemanticCaller>? Result, ClusterCoverage? Coverage,
-        List<string>? SkippedCandidateProjects, bool ProjectModelUnproven, bool UnresolvedSites,
-        string? FailReason)> CallersAsync(
+        List<string>? SkippedCandidateProjects, List<string>? OutOfGraphCandidates,
+        bool ProjectModelUnproven, bool UnresolvedSites, string? FailReason)> CallersAsync(
         string path, int line, int? column, string? nameHint, int maxProjects, int timeoutMs)
     {
         using var cts = new CancellationTokenSource(Math.Clamp(timeoutMs, 500, 120000));
@@ -41,7 +41,7 @@ public sealed partial class SemanticService
             if (indexSnapshot is null)
             {
                 EmitOpTelemetry("callers", "unresolved", "index_snapshot_unavailable"); // epuc.1
-                return (null, null, null, false, false, "index_snapshot_unavailable");
+                return (null, null, null, null, false, false, "index_snapshot_unavailable");
             }
 
             deferredRetentionPending = true;
@@ -56,15 +56,17 @@ public sealed partial class SemanticService
                 string reason = SemanticCoverageReasons.FailedProjects(ownerCoverage)
                     ?? "symbol_not_resolved";
                 EmitOpTelemetry("callers", "unresolved", reason, ownerBox.Stats); // epuc.1
-                return (null, null, null, false, false, reason);
+                return (null, null, null, null, false, false, reason);
             }
             string owningProject = DeclaringProject(ownerLease!.Solution, symbolA, positionProject);
 
             clusterLoadInProgress = true;
-            var (scanLease, symbol, coverage, skipped, _, potentialAccessingProjects) =
+            var (scanLease, symbol, coverage, skipped, outOfGraph, potentialAccessingProjects) =
                 await LoadScanSetAndResolveAsync(
                 symbolA.Name, owningProject, positionProject, path, line, column, nameHint, maxProjects,
-                indexSnapshot.Queries, cts.Token, statsBox: scanBox).ConfigureAwait(false);
+                indexSnapshot.Queries, cts.Token, statsBox: scanBox,
+                projectScope: ReferenceProjectScopeOf(ownerLease.Solution, symbolA, owningProject,
+                    indexSnapshot.Queries, cts.Token)).ConfigureAwait(false);
             deferredRetentionPending = false;
             using var scanOperation = scanLease;
             Solution solution = scanLease.Solution;
@@ -76,19 +78,19 @@ public sealed partial class SemanticService
                     ?? "symbol_not_resolved_in_scope";
                 EmitOpTelemetry("callers", "unresolved", reason,
                     ownerBox.Stats, scanBox.Stats); // epuc.1
-                return (null, null, null, false, false, reason);
+                return (null, null, null, null, false, false, reason);
             }
 
-            var callers = await SymbolFinder.FindCallersAsync(symbol, solution, scanLease.SearchScopeDocuments, cts.Token).ConfigureAwait(false);
+            List<(ISymbol Symbol, List<Location> Sites)> callers = await FindDirectCallersAsync(
+                symbol, scanLease, cts.Token).ConfigureAwait(false);
             var testFlags = ProjectTestFlags();
             var results = new List<SemanticCaller>();
-            bool unresolvedSites = await AnyUnresolvedAsync(symbol, solution, callers
-                    .Where(caller => caller.IsDirect).SelectMany(caller => caller.Locations),
-                cts.Token).ConfigureAwait(false);
-            foreach (var info in callers.Where(c => c.IsDirect))
+            bool unresolvedSites = await AnyUnresolvedAsync(symbol, solution,
+                callers.SelectMany(caller => caller.Sites), cts.Token).ConfigureAwait(false);
+            foreach (var info in callers)
             {
                 var sites = new List<SemanticLocation>();
-                foreach (var loc in info.Locations.Where(l => l.IsInSource).Take(5))
+                foreach (var loc in info.Sites.Where(l => l.IsInSource).Take(5))
                 {
                     var lineSpan = loc.GetLineSpan();
                     string relPath = ToRelPath(lineSpan.Path);
@@ -98,26 +100,28 @@ public sealed partial class SemanticService
                     sites.Add(new SemanticLocation(relPath, lineSpan.StartLinePosition.Line + 1, Truncate(text),
                         project, testFlags.TryGetValue(project, out bool t) && t));
                 }
-                results.Add(new SemanticCaller(Describe(info.CallingSymbol), sites));
+                results.Add(new SemanticCaller(Describe(info.Symbol), sites));
             }
-            bool projectModelUnproven = FriendAssemblyAuthorityUnproven(symbol,
-                    results.SelectMany(result => result.CallSites).Select(site => site.Project),
-                    coverage) ||
-                CompilerInputsUnproven(symbol, potentialAccessingProjects, coverage);
+            bool projectModelUnproven = IsProjectModelUnproven(symbol, potentialAccessingProjects,
+                coverage);
             bool unsupportedLanguageSkipped = coverage.SkippedProjects.Count > 0;
             bool candidateProjectsSkipped = skipped.Count > 0;
             bool failedLoads = coverage.FailedProjects.Count > 0;
             bool coverageIncomplete = coverage.LoadedProjects < coverage.RequestedProjects;
+            bool outOfGraphCandidates = outOfGraph.Count > 0;
             bool incomplete = unsupportedLanguageSkipped || candidateProjectsSkipped ||
-                failedLoads || coverageIncomplete || projectModelUnproven || unresolvedSites;
+                failedLoads || coverageIncomplete || outOfGraphCandidates ||
+                projectModelUnproven || unresolvedSites;
             string? telemetryReason = SemanticCoverageReasons.Primary(coverage,
                 candidateProjectsSkipped: candidateProjectsSkipped,
+                outOfGraphCandidates: outOfGraphCandidates,
                 projectModelUnproven: projectModelUnproven, unresolvedSites: unresolvedSites);
             EmitOpTelemetry("callers", incomplete ? "partial" : "exact",
                 telemetryReason,
                 ownerBox.Stats, scanBox.Stats,
                 clusterLoadMs: loadMs, queryMs: swOp.ElapsedMilliseconds - loadMs); // epuc.1
-            return (results, coverage, skipped, projectModelUnproven, unresolvedSites, null);
+            return (results, coverage, skipped, outOfGraph, projectModelUnproven, unresolvedSites,
+                null);
         }
         catch (OperationCanceledException)
         {
@@ -126,7 +130,7 @@ public sealed partial class SemanticService
             EmitOpTelemetry("callers", "degraded", reason, ownerBox.Stats, scanBox.Stats,
                 clusterLoadMs: clusterLoadInProgress ? swOp.ElapsedMilliseconds : loadMs,
                 queryMs: clusterLoadInProgress ? null : swOp.ElapsedMilliseconds - loadMs); // epuc.1
-            return (null, null, null, false, false, reason);
+            return (null, null, null, null, false, false, reason);
         }
         catch (Exception ex)
         {
@@ -134,12 +138,55 @@ public sealed partial class SemanticService
             EmitOpTelemetry("callers", "error", ex.GetType().Name, ownerBox.Stats, scanBox.Stats,
                 clusterLoadMs: clusterLoadInProgress ? swOp.ElapsedMilliseconds : loadMs,
                 queryMs: clusterLoadInProgress ? null : swOp.ElapsedMilliseconds - loadMs); // epuc.1
-            return (null, null, null, false, false, $"semantic_error:{ex.GetType().Name}");
+            return (null, null, null, null, false, false, $"semantic_error:{ex.GetType().Name}");
         }
         finally
         {
             if (deferredRetentionPending)
                 await Workspace.CompleteDeferredRetentionAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task<List<(ISymbol Symbol, List<Location> Sites)>> FindDirectCallersAsync(
+        ISymbol symbol, SemanticSolutionLease lease, CancellationToken cancellationToken)
+    {
+        if (!IsUserDefinedConversion(symbol, cancellationToken))
+        {
+            return (await SymbolFinder.FindCallersAsync(symbol, lease.Solution,
+                    lease.SearchScopeDocuments, cancellationToken).ConfigureAwait(false))
+                .Where(caller => caller.IsDirect)
+                .Select(caller => (caller.CallingSymbol, caller.Locations.ToList())).ToList();
+        }
+
+        // Roslyn finds a conversion only where the code contains a cast.
+        ConversionReferenceSearch search = await FindUserDefinedConversionReferencesAsync(
+            (IMethodSymbol)symbol, lease.Solution, lease.SearchScope,
+            new ReferenceDocumentScopeStatsBox(), cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var callers = new Dictionary<ISymbol, List<Location>>(SymbolEqualityComparer.Default);
+        foreach (SemanticReferenceSite site in search.Sites)
+        {
+            SemanticModel? model = await site.Document.GetSemanticModelAsync(cancellationToken)
+                .ConfigureAwait(false);
+            if (model?.GetEnclosingSymbol(site.Location.SourceSpan.Start, cancellationToken)
+                is not { } enclosing) continue;
+            ISymbol caller = CallingMember(enclosing);
+            if (!callers.TryGetValue(caller, out List<Location>? sites))
+                callers.Add(caller, sites = []);
+            sites.Add(site.Location);
+        }
+        return callers.Select(caller => (caller.Key, caller.Value)).ToList();
+
+        // The same members that Roslyn names as callers.
+        static ISymbol CallingMember(ISymbol enclosing)
+        {
+            for (ISymbol? current = enclosing; current is not null; current = current.ContainingSymbol)
+            {
+                if (current is IMethodSymbol { AssociatedSymbol: { } property }) return property;
+                if (current is IFieldSymbol or IPropertySymbol or
+                    IMethodSymbol { MethodKind: not MethodKind.AnonymousFunction }) return current;
+            }
+            return enclosing;
         }
     }
 

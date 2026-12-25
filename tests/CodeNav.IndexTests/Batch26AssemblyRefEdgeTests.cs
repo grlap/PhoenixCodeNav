@@ -312,9 +312,11 @@ public class Batch26AssemblyRefEdgeTests
                 if (!semantic.FrameworkRefsAvailable) return;
                 var tools = new NavigationTools(m, semantic);
 
-                // Pass 1 loads both (one direction wired, the other left as a hole/dll).
-                var first = SemanticRetry.ParseExactWithRetry(() => tools.References(name: "AlphaCore", timeoutMs: 30000)); // n7ly
-                Assert.Equal("exact", first.GetProperty("meta").GetProperty("confidence").GetString());
+                // Pass 1 loads both (one direction wired, the other left as a hole/dll). BetaUser uses
+                // AlphaCore, but only through the reference that is left out.
+                AssertCycleIsReported(SemanticRetry.ParseWithRetry(
+                    () => tools.References(name: "AlphaCore", timeoutMs: 30000),
+                    HasReferenceCycle, "project_reference_cycle"));
 
                 // Mutate CycB so its fingerprint changes, and wait until the INDEX reflects it —
                 // the next semantic call then takes the reload path for CycB.
@@ -328,15 +330,32 @@ public class Batch26AssemblyRefEdgeTests
                 }, 20000), "index did not pick up the mutation");
 
                 // Pass 2: pre-guard this wired CycB->CycA into an accepted cycle and burned the
-                // full deadline into semantic_timeout; post-guard it completes exact and fast.
-                var second = SemanticRetry.ParseExactWithRetry(() => tools.References(name: "AlphaCore", timeoutMs: 30000)); // n7ly: a REAL reload deadlock times out on every attempt and still fails
-                Assert.Equal("exact", second.GetProperty("meta").GetProperty("confidence").GetString());
+                // full deadline into semantic_timeout; post-guard the compiler answers fast.
+                // n7ly: a REAL reload deadlock times out on every attempt and still fails.
+                var second = SemanticRetry.ParseWithRetry(
+                    () => tools.References(name: "AlphaCore", timeoutMs: 30000),
+                    HasReferenceCycle, "project_reference_cycle");
+                AssertCycleIsReported(second);
                 Assert.True(second.GetProperty("timing").GetProperty("elapsedMs").GetInt64() < 25000,
                     "second pass burned the deadline — the reload cycle deadlock is back");
             }
             finally { semantic.Dispose(); m.Dispose(); }
         }
         finally { Cleanup(root); }
+
+        static bool HasReferenceCycle(System.Text.Json.JsonElement answer) =>
+            answer.TryGetProperty("coverage", out var coverage) &&
+            coverage.TryGetProperty("unprovenCompilerInputs", out var causes) &&
+            causes.EnumerateArray().Any(cause =>
+                cause.GetProperty("cause").GetString() == "project_reference_cycle");
+
+        static void AssertCycleIsReported(System.Text.Json.JsonElement answer)
+        {
+            Assert.Equal("semantic", answer.GetProperty("meta").GetProperty("navigationLayer").GetString());
+            Assert.Equal("indexed", answer.GetProperty("meta").GetProperty("confidence").GetString());
+            Assert.Equal("project_model_unproven", answer.GetProperty("partialReason").GetString());
+            Assert.Equal(2, answer.GetProperty("coverage").GetProperty("loadedProjects").GetInt32());
+        }
     }
 
     // ---------------------------------------------------------------- fixture

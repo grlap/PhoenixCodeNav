@@ -207,6 +207,19 @@ public sealed partial class NavigationTools
         return truncated;
     }
 
+    private static List<(string Value, bool Truncated)> BoundedProjectNames(
+        IEnumerable<string>? projects)
+    {
+        var names = new List<(string Value, bool Truncated)>();
+        foreach (string project in projects ?? [])
+        {
+            string bounded = Json.JsonStringPrefix(project, 512,
+                out bool truncated);
+            names.Add((bounded, truncated));
+        }
+        return names;
+    }
+
     private static object CoverageJson(ClusterCoverage c)
     {
         List<object>? failedCauses = ProjectCausesJson(

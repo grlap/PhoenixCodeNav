@@ -81,6 +81,7 @@ another project. `coverage.unprovenCompilerInputs` groups the unproven projects 
 | `language_version_unresolved` | `LangVersion` is unknown or undecided |
 | `global_usings_unresolved` | `ImplicitUsings` or `Using` items are undecided |
 | `dependency_target_framework_incompatible` | A dependency is compiled for a newer framework than its consumer |
+| `project_reference_cycle` | The references of the project form a cycle, so Phoenix compiles it without one of them |
 | `dependency_inputs_unproven` | The project itself is sound, but it uses types from a loaded project that is not, directly or through other projects |
 
 Some gaps have no cause yet:
@@ -98,8 +99,12 @@ Some gaps have no cause yet:
   the workspace. Phoenix compiles the consumer without them.
 - A use that the compiler cannot bind to anything, and a target-typed `new(...)` for which it cannot
   choose a constructor. They are missing from the answer.
-- Projects that name a type only through an alias declared in a `Using` item. A search for the type
-  does not consider them.
+- Access to internal members that Phoenix does not know, because the grant has a key or a condition or
+  comes from an imported file. If it knows no other grant of the project, an answer can even be
+  `exact` although uses in the friend assembly are missing.
+- Projects that name a type only through an alias declared in a `Using` item, and projects that
+  create a class or struct only with `new(...)`. A search for the type does not consider them. A
+  search for a constructor does, but an implicit or a primary constructor cannot be searched for.
 - On the net472 set, what an unread import or an unknown SDK could change: it could add usings or
   replace a target framework that was assigned before the import. Only undecidable declarations in
   the files that Phoenix reads are reported there. The strict rule would leave no exact answer in a
@@ -122,7 +127,8 @@ A project passes on its project references. It does not pass on a project whose 
 as an assembly (`Reference` with a `HintPath`). Project files with the same assembly name share one
 compilation, so their references are merged. If the merged references form a cycle, Phoenix leaves
 out the reference that closes it; the choice depends only on the projects that form the cycle. A
-use that binds only through that reference is missing from the answer.
+use that binds only through that reference is missing from the answer, so the project appears in
+`coverage.unprovenCompilerInputs` with the cause `project_reference_cycle`.
 
 Phoenix does not load a project for which the index has no source. The project may only collect
 references, but its source may also come from an imported `.projitems` file, a `Directory.Build`
@@ -139,6 +145,36 @@ right keeps its compilation.
 
 The projects that can use a symbol are those that reach the project that declares it. This also holds
 when the question comes from a use in another project.
+
+Most uses write the name of the symbol, so a search loads only those of these projects whose text
+contains it. Since v0.12.117, `references` and `callers` do not rely on the name in two cases.
+
+If only its own assembly can use the symbol, such as a private method, they search the declaring
+project alone, wherever else the name occurs. This does not apply if another project compiles the
+same source file, because that project has the symbol too.
+
+Some members can be used without their name: constructors (`new(1)`), indexers, operators and
+conversions, and the methods that a language construct calls, such as `Add`, `GetEnumerator`,
+`Dispose`, `GetAwaiter` or `Deconstruct`. For these, they search every project that can use the
+member:
+
+- The projects that reach the project that declares the member, or one that declares a member that it
+  implements or overrides. Code that knows only the interface can still call the member. An interface
+  that only a derived type names counts too, as in `class Store : Base, IStore`. `references` shows
+  the calls through the interface. `callers` does not, because they name another member; ask for the
+  callers of the interface member. Known gap in `references`: if `Store` and `Base` are compiled for
+  different frameworks, the compiler search does not see that `Base.Put(int)` implements
+  `IStore.Put(int)`, because `int` is in another assembly. The answer then lacks the calls through
+  `IStore`, but is still exact.
+- For a constructor, a project in another language counts only if its text names the type. Only C# can
+  leave the name out.
+
+If one of these projects cannot be searched, the answer is not exact. The text search still decides
+which projects come first when `maxProjects` limits them.
+
+A project whose text names the symbol, but that does not reach its declaration, is not searched.
+`references` and `callers` then report `out_of_graph_candidates`, because Phoenix may not know a
+reference of that project.
 
 The workspace keeps the projects of earlier calls, but a search reads only the projects that its own
 call requested. Only those were compared with the index, so a use in any other project may no longer

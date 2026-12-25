@@ -413,7 +413,6 @@ public sealed class Batch63SyntaxIndexerParityTests
                 Assert.Equal("consumer", Assert.Single(
                     queries.ProjectsContaining("FSharpTests/Use.fs")).Name);
                 Assert.True(queries.AllProjectTestFlags()["Consumer"]);
-                Assert.False(queries.AllProjectTestOnlyFlags()["Consumer"]);
             }
             using var manager = new IndexManager(root, dbPath);
             using var semantic = new SemanticService(manager, enableRoslynPersistence: false);

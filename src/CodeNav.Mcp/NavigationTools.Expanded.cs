@@ -118,6 +118,7 @@ public sealed partial class NavigationTools
             List<SemanticCaller>? result;
             ClusterCoverage? coverage;
             List<string>? skippedCandidateProjects;
+            List<string>? outOfGraphCandidates;
             bool projectModelUnproven;
             bool unresolvedSites;
             string? reason;
@@ -126,14 +127,15 @@ public sealed partial class NavigationTools
                 result = null;
                 coverage = null;
                 skippedCandidateProjects = null;
+                outOfGraphCandidates = null;
                 projectModelUnproven = false;
                 unresolvedSites = false;
                 reason = forcedFailure;
             }
             else
             {
-                (result, coverage, skippedCandidateProjects, projectModelUnproven, unresolvedSites,
-                        reason) = _semantic
+                (result, coverage, skippedCandidateProjects, outOfGraphCandidates,
+                        projectModelUnproven, unresolvedSites, reason) = _semantic
                     .CallersAsync(t.Path, t.Line, t.Column, hint, maxProjects, deadlineMs)
                     .GetAwaiter().GetResult();
             }
@@ -146,19 +148,22 @@ public sealed partial class NavigationTools
                     coverage.LoadedProjects < coverage.RequestedProjects;
                 bool loadIncomplete = (coverage?.FailedProjects.Count ?? 0) > 0 ||
                     (coverageGap && !candidateBounded && !unsupportedLanguageSkipped);
+                int outOfGraphCandidateCount = outOfGraphCandidates?.Count ?? 0;
                 bool unproven = unsupportedLanguageSkipped || loadIncomplete ||
-                    projectModelUnproven || unresolvedSites;
+                    outOfGraphCandidateCount > 0 || projectModelUnproven || unresolvedSites;
                 bool partial = unproven || candidateBounded;
                 string? partialCause = SemanticCoverageReasons.Primary(coverage,
                     candidateProjectsSkipped: candidateBounded,
+                    outOfGraphCandidates: outOfGraphCandidateCount > 0,
                     projectModelUnproven: projectModelUnproven, unresolvedSites: unresolvedSites);
                 var meta = Meta.From(_manager.Health(),
                     unproven
                         ? "indexed"
                         : "exact", "semantic");
                 var skippedProjects = skippedCandidateProjects ?? new List<string>();
-                return Json.WithAuxiliaryListBudget(result, skippedProjects,
-                    (items, truncated, skippedItems, skippedTruncated) => new
+                return Json.WithAuxiliaryListsBudget(result, skippedProjects,
+                    BoundedProjectNames(outOfGraphCandidates),
+                    (items, truncated, skippedItems, skippedTruncated, outOfGraphItems, _) => new
                     {
                         callers = items.Select(c => new
                         {
@@ -171,6 +176,19 @@ public sealed partial class NavigationTools
                         ? skippedProjects.Count
                         : (int?)null,
                         skippedCandidateProjectsTruncated = skippedTruncated ? true : (bool?)null,
+                        outOfGraphCandidates = outOfGraphItems.Count > 0
+                            ? outOfGraphItems.Select(item => item.Value)
+                            : null,
+                        outOfGraphCandidateCount = outOfGraphCandidateCount > 0
+                            ? outOfGraphCandidateCount
+                            : (int?)null,
+                        outOfGraphCandidatesReturned = outOfGraphCandidateCount > 0
+                            ? outOfGraphItems.Count
+                            : (int?)null,
+                        outOfGraphCandidatesTruncated =
+                            outOfGraphItems.Count < outOfGraphCandidateCount ? true : (bool?)null,
+                        outOfGraphCandidateItemsTruncated =
+                            outOfGraphItems.Any(item => item.Truncated) ? true : (bool?)null,
                         partial = partial ? true : (bool?)null,
                         partialReason = partialCause,
                         retryRecommended = SemanticRetryRecommended(partialCause)

@@ -113,6 +113,7 @@ internal static class CSharpCompilerInputCauses
     internal const string DependencyTargetFrameworkIncompatible =
         "dependency_target_framework_incompatible";
     internal const string DependencyInputsUnproven = "dependency_inputs_unproven";
+    internal const string ProjectReferenceCycle = "project_reference_cycle";
 }
 
 /// <summary>

@@ -251,8 +251,8 @@ load ran).
 | `planning.implementationClosure.dbQueries/rowsReturned/frontierExpansions/matches/capped` | bounded closure work volume and completeness; no names or paths |
 | `planning.seedDiscovery` | maps closure rows to declaring projects (`closureOwners`), expands a capped walk to the complete graph-valid dependent set (`dependentClosure`), or records direct candidate discovery (`directCandidates`); `inputs` is present only for closure-owner mapping |
 | `planning.scanSet.totalMs` | complete scan-set planning wall before `EnsureLoadedAsync` |
-| `planning.scanSet.dependentGraphMs/candidateDiscoveryMs/dependencyGraphMs/otherMs` | dependent-graph query+walk, text-candidate discovery, mandatory dependency-graph query+walk, and remaining selection/set bookkeeping |
-| `planning.scanSet.*Projects` | privacy-safe input/output counts for seed, candidate, selected, final scan, skipped, out-of-graph, and unsupported-language project sets |
+| `planning.scanSet.dependentGraphMs/candidateDiscoveryMs/dependencyGraphMs/otherMs` | dependent-graph query+walk, candidate discovery, mandatory dependency-graph query+walk, and remaining selection/set bookkeeping |
+| `planning.scanSet.*Projects` | privacy-safe input/output counts for seed, candidate, selected, final scan, skipped, out-of-graph, and unsupported-language project sets. `candidateProjects` counts the projects whose text contains the name. Since v0.12.117 it counts the C# projects that can use the symbol if only its own assembly can use it, or if code can use it without its name, such as a constructor. If the loaded projects show that the search needs more of them, planning and loading run again: the planning and load figures are those of the second run, and `clusterLoadMs` covers both |
 | `queryStages` | Per-tool post-resolution attribution discriminated by `path`: `symbol_finder` (`references`), `closure_verified`, or `exhaustive_fallback` (`implementations`/`type_hierarchy`). Emitted on exact/partial success and on post-load degraded/error records when query wall is available |
 | `queryStages.compilationPreparation` | `references` only: dependency-first eager preparation on the same pinned `Solution` later passed to SymbolFinder; omitted if the operation never reached preparation |
 | `queryStages.compilationPreparation.totalMs/queueMs` | preparation wall and summed project time queued for the shared process-wide project lanes; summed queue time may exceed wall time |
@@ -314,8 +314,8 @@ honestly inside `findReferencesMs`.
 Since v0.12.17, eligible reference searches narrow Roslyn to a conservative document superset
 derived from the exact leased `Solution` text already materialized by compilation preparation.
 Committed FTS is deliberately not the authority because follower pending state and live edits can
-diverge from the pinned index. FTS remains the project-discovery authority, while exact leased text
-is the document-narrowing authority. The planner retains every document containing the case-exact,
+diverge from the pinned index. FTS remains the project-discovery authority for symbols whose
+uses write their name, while exact leased text is the document-narrowing authority. The planner retains every document containing the case-exact,
 identifier-bounded candidate name or a conservative Roslyn `ValueText` transformation hazard,
 scans source-generated documents, and widens a whole project when a candidate document declares a global using alias. Unsafe symbol
 kinds and every uncertain/error case silently retain the existing full-solution search.

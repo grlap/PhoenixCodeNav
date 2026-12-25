@@ -90,6 +90,9 @@ ownership, dependencies, or likely tests.
   projects whose `InternalsVisibleTo` grants are unproven. For projects on the .NET Framework
   references (`frameworkRefsSource`), global usings that come from an import Phoenix does not read
   are not reported, so confirm a surprising zero there with a text search.
+- C# code can create a class or struct with `new(...)`, without its name. `references` for the type
+  misses a project that does only that. Ask for the constructors that the type declares, too. This
+  does not work for an implicit or a primary constructor.
 - C# `partialReason: unresolved_reference_sites` means that the compiler found possible uses but did
   not choose one symbol for them, for example because an argument is `dynamic`. These sites are in the
   answer; read them before you count them as uses.

@@ -1205,6 +1205,9 @@ public sealed partial class SemanticWorkspace
                             }
                             if (!frameworkRefsAvailable)
                                 _log("WARNING: framework reference assemblies are missing — semantic fidelity degraded.");
+                            HashSet<string> missingDependency = ProjectsMissingDependency(
+                                _workspace.CurrentSolution, requestedEdges,
+                                out HashSet<string> inCycle);
                             var coverage = new ClusterCoverage(
                                 LoadedProjects: requested.Count(name => _loaded.ContainsKey(name)),
                                 RequestedProjects: requested.Count,
@@ -1230,9 +1233,8 @@ public sealed partial class SemanticWorkspace
                                     ? frameworkDirectories
                                     : null,
                                 UnprovenCompilerInputs: UnprovenCompilerInputs(requested,
-                                    cancellationToken),
-                                ProjectsMissingDependency: ProjectsMissingDependency(
-                                    _workspace.CurrentSolution, requestedEdges));
+                                    inCycle, cancellationToken),
+                                ProjectsMissingDependency: missingDependency);
                             loadedResult = coverage.LoadedProjects;
                             failedResult = coverage.FailedProjects.Count;
                             SemanticSolutionLease lease = CreateSolutionLease(coverage, requested);
@@ -1294,7 +1296,8 @@ public sealed partial class SemanticWorkspace
     /// cause each. Own inputs come first; a project that is sound by itself can still depend on
     /// one that its framework cannot consume, or on one whose types are not proven.</summary>
     private Dictionary<string, string>? UnprovenCompilerInputs(
-        IReadOnlyCollection<string> requested, CancellationToken cancellationToken)
+        IReadOnlyCollection<string> requested, IReadOnlyCollection<string> inCycle,
+        CancellationToken cancellationToken)
     {
         // This runs on every load while the workspace is locked, so each step visits a project once.
         var reached = new Dictionary<string, LoadedProject>(StringComparer.OrdinalIgnoreCase);
@@ -1352,6 +1355,8 @@ public sealed partial class SemanticWorkspace
                     ownCauses.TryAdd(name, CSharpCompilerInputCauses.FrameworkReferenceUnresolved);
             }
         }
+        foreach (string name in inCycle)
+            ownCauses.TryAdd(name, CSharpCompilerInputCauses.ProjectReferenceCycle);
         if (ownCauses.Count == 0) return null;
 
         HashSet<string> unproven = WithTheirConsumers(ownCauses.Keys);

@@ -116,10 +116,13 @@ public sealed partial class SemanticWorkspace
 
     /// <summary>Loaded projects that are compiled neither against the source nor against the built
     /// assembly of a project that they reference, and the projects that depend on these.</summary>
+    /// <param name="inCycle">Those that lack a project although it is loaded. Only a reference that
+    /// closes a cycle is left out in that way, and nothing else reports it.</param>
     private HashSet<string> ProjectsMissingDependency(Solution solution,
-        IReadOnlyCollection<SemanticProjectEdge> edges)
+        IReadOnlyCollection<SemanticProjectEdge> edges, out HashSet<string> inCycle)
     {
         StringComparer names = StringComparer.OrdinalIgnoreCase;
+        inCycle = new HashSet<string>(names);
         var pending = new Stack<string>();
         foreach (IGrouping<string, SemanticProjectEdge> declared in
                  edges.GroupBy(edge => edge.FromProject, names))
@@ -130,16 +133,21 @@ public sealed partial class SemanticWorkspace
                 .Select(reference => solution.GetProject(reference.ProjectId)!.Name)
                 .Append(declared.Key).ToHashSet(names);
             // A C# project can have the same name as a project in another language.
-            string[] withoutSource = declared
+            SemanticProjectEdge[] withoutSource = declared
                 .Where(edge => !names.Equals(edge.ToLanguage, "cs") ||
-                               !sources.Contains(edge.ToProject))
-                .Select(edge => edge.ToProject).ToArray();
+                               !sources.Contains(edge.ToProject)).ToArray();
             if (withoutSource.Length == 0) continue;
             HashSet<MetadataReference> kept = compiled.MetadataReferences.ToHashSet();
             HashSet<string> assemblies = project.MetadataCandidates
                 .Where(candidate => kept.Contains(candidate.Reference))
                 .SelectMany(NamesOf).ToHashSet(names);
-            if (!withoutSource.All(assemblies.Contains)) pending.Push(declared.Key);
+            SemanticProjectEdge[] missing =
+                [.. withoutSource.Where(edge => !assemblies.Contains(edge.ToProject))];
+            if (missing.Length == 0) continue;
+            pending.Push(declared.Key);
+            if (missing.Any(edge => names.Equals(edge.ToLanguage, "cs") &&
+                                    _loaded.ContainsKey(edge.ToProject)))
+                inCycle.Add(declared.Key);
         }
 
         ILookup<string, string> consumers = edges.ToLookup(edge => edge.ToProject,
