@@ -360,13 +360,7 @@ public sealed partial class NavigationTools
         var hits = resolvedHandleHit is not null
             ? new List<SymbolHit> { resolvedHandleHit }
             : q.SearchSymbols(lookupName, "exact", parsedKinds, 100,
-                includeGenerated: true, language: "cs");
-        if (container is { } c)
-        {
-            hits = hits.Where(h =>
-                (h.Container?.Contains(c, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (h.Ns?.Contains(c, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
-        }
+                includeGenerated: true, language: "cs", container: container);
 
         // Same primary-declaration rule as the semantic path: largest span first (partial
         // stubs lose), path as the deterministic tie-break — so the two paths agree.

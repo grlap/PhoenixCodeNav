@@ -62,6 +62,27 @@ public sealed partial class NavigationTools
             });
     }
 
+    private static readonly string[] SymbolLanguages = ["csharp", "fsharp", "cs", "fs"];
+    private static readonly string[] TextLanguages =
+        [.. SymbolLanguages, "md", "sql", "csproj", "fsproj", "sln", "config"];
+
+    /// <summary>Turns a language that the caller gave into the name that the index has for it, or
+    /// null when the caller gave none, and returns an error for one that is not valid.</summary>
+    private string? InvalidLanguage(ref string? lang, string layer, string[] validValues)
+    {
+        string? requested = lang;
+        lang = requested?.Trim().ToLowerInvariant() switch
+        {
+            null or "" => null,
+            "csharp" => "cs",
+            "fsharp" => "fs",
+            var other => other,
+        };
+        return lang is null || validValues.Contains(lang, StringComparer.Ordinal)
+            ? null
+            : InvalidValue("lang", requested!, validValues, layer);
+    }
+
     [McpServerTool(Name = "search_text")]
     [Description("Ranked full-text search over indexed C# and F# source, Markdown, SQL, and project/solution/config files. WHOLE-WORD and token-based by default: 'Batch' does NOT match 'Batching'. For \\s / alternation / character classes set regex:true (.NET regex, line-based, scoped by pathGlob) — still not rust/ripgrep syntax; other file types need grep. Returns 'precise' hits (all query tokens on one line) by default; set partials='always' for weaker co-occurrence leads. Token mode grades at most 300 filtered candidate files and exposes filesScanned/filesAtLeast/partial when that cap is reached. Use context (or contextBefore/contextAfter) for surrounding lines, like grep -C/-B/-A. Best for literals, config keys, error messages, comments, documentation, and database scripts; only C#/F# participate in syntax or compiler semantics. Token/regex hits and structured suggestion samples carry orphaned:true only for .cs/.fs/.fsi files with no indexed compile owner; omitted for owned sources and text-only files. Indexed-model evidence only: neither the flag nor its absence proves native-build membership; results are never hidden by it.")]
     public string SearchText(
@@ -70,7 +91,7 @@ public sealed partial class NavigationTools
         [Description("Exclude paths matching this glob (e.g. '3rdparty/**' to drop vendored third-party source).")] string? excludePath = null,
         [Description("Restrict to files compiled by this project name.")] string? project = null,
         [Description("'all' (default), 'production' (exclude tests), or 'tests'.")] string scope = "all",
-        [Description("Restrict by file language: cs | fs | md | sql | csproj | fsproj | sln | config.")] string? lang = null,
+        [Description("Restrict by file language: cs (or csharp) | fs (or fsharp) | md | sql | csproj | fsproj | sln | config.")] string? lang = null,
         [Description("Include generated files (default false).")] bool includeGenerated = false,
         [Description("Weaker 'some query tokens co-occur, not all on one line' leads: 'never' (default — precise only), 'auto' (fill space precise did not), or 'always'. filesMatchedAcrossLines still flags files where all tokens co-occur across lines.")] string partials = "never",
         [Description("Lines of context around each hit, like grep -C (0-20, default 0 = just the line). Applies both before and after.")] int context = 0,
@@ -85,6 +106,7 @@ public sealed partial class NavigationTools
         var (scopeSelection, scopeError) = ResolveQueryScope(queryScope);
         if (scopeError is not null) return scopeError;
         bool firstPartyScope = scopeSelection!.Applied == "first_party";
+        if (InvalidLanguage(ref lang, "text", TextLanguages) is { } languageError) return languageError;
         (limit, int offset, _) = Page(limit, cursor);
         // Fail-safe: an unrecognized value falls back to the precise-only default, not the more
         // permissive "auto" — a typo must not silently reintroduce the noisy partial bucket.
@@ -409,7 +431,7 @@ public sealed partial class NavigationTools
         [Description("Restrict to file paths matching this glob (e.g. 'SOAPAPI/**'); a bare name matches at any depth.")] string? pathGlob = null,
         [Description("Exclude file paths matching this glob (e.g. '3rdparty/**' to drop vendored third-party source).")] string? excludePath = null,
         [Description("Restrict to a namespace subtree: the exact namespace or anything nested under it (e.g. 'ExactTarget.Integration'). Distinct from a containing type.")] string? @namespace = null,
-        [Description("Optional language scope: 'csharp' or 'fsharp'. Empty searches both and reports mixed-language coverage.")] string? lang = null,
+        [Description("Optional language scope: 'csharp' (or 'cs') or 'fsharp' (or 'fs'). Empty searches both and reports mixed-language coverage.")] string? lang = null,
         [Description("Max results (default 20, max 100).")] int limit = 20,
         [Description("Opaque cursor from a previous call.")] string? cursor = null,
         [Description("'default' uses CODENAV_DEFAULT_QUERY_SCOPE; 'all' overrides it; 'first_party' excludes known vendor/generated directory segments. Empty means default; whitespace-only is bad_request.")] string queryScope = "default")
@@ -431,25 +453,9 @@ public sealed partial class NavigationTools
                 meta = Meta.From(_manager.Health(), "indexed", "syntax"),
             });
         }
-        string? indexedLanguage = lang?.Trim().ToLowerInvariant() switch
-        {
-            null or "" => null,
-            "csharp" => "cs",
-            "fsharp" => "fs",
-            _ => "invalid",
-        };
-        if (indexedLanguage == "invalid")
-        {
-            return Json.Serialize(new
-            {
-                error = "bad_request",
-                field = "lang",
-                value = lang,
-                validValues = new[] { "csharp", "fsharp" },
-                detail = "lang must be 'csharp' or 'fsharp'.",
-                meta = Meta.From(_manager.Health(), "indexed", "syntax"),
-            });
-        }
+        string? indexedLanguage = lang;
+        if (InvalidLanguage(ref indexedLanguage, "syntax", SymbolLanguages) is { } languageError)
+            return languageError;
         string languageScope = indexedLanguage switch
         {
             "cs" => "csharp",

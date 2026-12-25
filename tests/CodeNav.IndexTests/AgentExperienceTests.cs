@@ -154,6 +154,53 @@ public sealed class AgentExperienceTests : IClassFixture<AgentExperienceFixture>
                 .EnumerateArray(),
             item => item.GetString() == "fs");
 
+        foreach ((string written, string alias, string type, string extension) in new[]
+                 { ("csharp", "cs", "CsOnly", ".cs"), ("fsharp", "FS ", "FsOnly", ".fs") })
+        {
+            Assert.Equal(written, Parse(tools.SearchSymbol(type, lang: alias))
+                .GetProperty("languageScope").GetString());
+            Assert.Equal(SymbolIds(written), SymbolIds(alias));
+            Assert.NotEmpty(SymbolIds(alias));
+            foreach (bool regex in new[] { false, true })
+            {
+                Assert.NotEmpty(TextHits(alias, regex));
+                Assert.All(TextHits(alias, regex), hit => Assert.EndsWith(extension, hit));
+                Assert.Equal(TextHits(alias, regex), TextHits(written, regex));
+            }
+        }
+        Assert.Equal(TextHits("", regex: false), TextHits(null, regex: false));
+        foreach (string invalid in new[] { "vb", "other" })
+        {
+            JsonElement refused = Parse(tools.SearchText("namespace", lang: invalid));
+            Assert.Equal("bad_request", refused.GetProperty("error").GetString());
+            Assert.Equal("lang", refused.GetProperty("field").GetString());
+            Assert.Equal(invalid, refused.GetProperty("value").GetString());
+            Assert.Equal(["csharp", "fsharp", "cs", "fs", "md", "sql", "csproj", "fsproj", "sln", "config"],
+                refused.GetProperty("validValues").EnumerateArray().Select(value => value.GetString()));
+        }
+        Assert.Equal("bad_request", Parse(tools.SearchSymbol("Collision", lang: "md"))
+            .GetProperty("error").GetString());
+        string oversized = new('x', Json.HardBudgetBytes);
+        foreach (string answer in new[]
+                 {
+                     tools.SearchText("namespace", lang: oversized),
+                     tools.SearchSymbol("Collision", lang: oversized),
+                     tools.SearchText("namespace", queryScope: oversized),
+                 })
+        {
+            Assert.InRange(Json.Utf8Bytes(answer), 0, Json.HardBudgetBytes);
+            JsonElement refused = Parse(answer);
+            Assert.Equal("bad_request", refused.GetProperty("error").GetString());
+            Assert.True(refused.GetProperty("valueTruncated").GetBoolean());
+            Assert.NotEmpty(refused.GetProperty("validValues").EnumerateArray());
+        }
+
+        string[] SymbolIds(string lang) => [.. Parse(tools.SearchSymbol("Only", match: "substring", lang: lang))
+            .GetProperty("symbols").EnumerateArray().Select(symbol => symbol.GetProperty("symbolId").GetString()!)];
+        string[] TextHits(string? lang, bool regex) => [.. Parse(tools.SearchText("namespace", lang: lang,
+            regex: regex, limit: 100, queryScope: "all")).GetProperty("hits").EnumerateArray()
+            .Select(hit => hit.GetProperty("path").GetString()!)];
+
         var boundedTools = new NavigationTools(_fixture.Manager, _fixture.Semantic)
         {
             TestOnlySearchSymbolResponseMaxBytes = 4096,

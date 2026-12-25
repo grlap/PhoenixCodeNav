@@ -128,15 +128,9 @@ public sealed partial class NavigationTools
         // here made the live twin invisible and the orphan gate below useless for the exact
         // production case. The ORDER BY still ranks non-generated first, so picks only change when
         // the non-generated candidates are dead.
-        List<SymbolHit> Named(bool matchCase)
-        {
-            List<SymbolHit> named = q.SearchSymbols(
-                name, "exact", kinds, 20, includeGenerated: true, arity: arity,
-                language: "cs", matchCase: matchCase);
-            return container is not { } c ? named : named.Where(h =>
-                (h.Container?.Contains(c, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (h.Ns?.Contains(c, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
-        }
+        List<SymbolHit> Named(bool matchCase) => q.SearchSymbols(
+            name, "exact", kinds, 20, includeGenerated: true, arity: arity,
+            language: "cs", matchCase: matchCase, container: container);
         // A declaration in another case answers only when the name does not exist as it is written.
         List<SymbolHit> hits = Named(matchCase: true);
         if (hits.Count == 0) hits = Named(matchCase: false);
@@ -393,6 +387,22 @@ public sealed partial class NavigationTools
             _ => "all",
         };
 
+    /// <summary>The answer to an argument that is not one of the valid values.</summary>
+    private string InvalidValue(string field, string value, string[] validValues, string layer)
+    {
+        var meta = Meta.From(_manager.Health(), "indexed", layer);
+        return Json.WithStringBudget(value, Json.HardBudgetBytes, (echoed, truncated) => new
+        {
+            error = "bad_request",
+            field,
+            value = echoed,
+            valueTruncated = truncated ? true : (bool?)null,
+            validValues,
+            detail = $"{field} must be one of: {string.Join(", ", validValues)}.",
+            meta,
+        });
+    }
+
     private (QueryScopeSelection? Selection, string? Error) ResolveQueryScope(string? requested)
     {
         string value = requested is null || requested.Length == 0
@@ -400,15 +410,8 @@ public sealed partial class NavigationTools
             : requested.Trim().ToLowerInvariant();
         if (value is not ("default" or "all" or "first_party"))
         {
-            return (null, Json.Serialize(new
-            {
-                error = "bad_request",
-                field = "queryScope",
-                value = requested,
-                validValues = new[] { "default", "all", "first_party" },
-                detail = "queryScope must be 'default', 'all', or 'first_party'.",
-                meta = Meta.From(_manager.Health(), "indexed", "text"),
-            }));
+            return (null, InvalidValue("queryScope", requested!,
+                ["default", "all", "first_party"], "text"));
         }
         bool defaultApplied = value == "default";
         string applied = value switch

@@ -455,6 +455,7 @@ public class Batch4SearchGradingTests : IClassFixture<IndexFixture>, IAsyncLifet
         Assert.Contains("csharp-explicit-interface-operator-accessibility", ids);
         Assert.Contains("csharp-record-parameter-properties", ids);
         Assert.Contains("csharp-declaration-identity", ids);
+        Assert.Contains("search-language-names", ids);
         Assert.Contains("semantic-indivisible-identity-completeness", ids);
         Assert.Contains("references-buffered-document-scope-scan", ids);
         Assert.Contains("semantic-byte-governed-retention", ids);

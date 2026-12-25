@@ -849,7 +849,7 @@ public sealed partial class IndexQueries : IDisposable
         bool includeGenerated = false, int offset = 0,
         string? pathGlob = null, IReadOnlyList<string>? excludePaths = null, string? ns = null,
         int? arity = null, string? language = null, bool includePositional = true,
-        bool matchCase = false)
+        bool matchCase = false, string? container = null)
     {
         string esc = EscapeLike(query);
         var args = new List<(string, object)>
@@ -890,6 +890,16 @@ public sealed partial class IndexQueries : IDisposable
             where.Append(" AND (s.ns = $ns COLLATE NOCASE OR s.ns LIKE $nsp ESCAPE '\\')");
             args.Add(("$ns", nsFilter));
             args.Add(("$nsp", EscapeLike(nsFilter) + ".%"));
+        }
+        if (!string.IsNullOrEmpty(container))
+        {
+            // A fragment of the containing type or of the namespace. The functions of SQLite itself
+            // ignore the case of ASCII letters only.
+            _conn.CreateFunction("contains_ignoring_case", (string? text, string fragment) =>
+                text?.Contains(fragment, StringComparison.OrdinalIgnoreCase) == true, isDeterministic: true);
+            where.Append(" AND (contains_ignoring_case(s.container, $container)" +
+                         " OR contains_ignoring_case(s.ns, $container))");
+            args.Add(("$container", container));
         }
 
         return Query(

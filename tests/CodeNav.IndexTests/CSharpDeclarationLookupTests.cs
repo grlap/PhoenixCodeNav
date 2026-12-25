@@ -863,6 +863,50 @@ public sealed class CSharpDeclarationLookupTests
         });
     }
 
+    [Theory]
+    [InlineData("Last", "Zeta.Last", "Lib/Z.cs")]
+    [InlineData("last", "Zeta.Last", "Lib/Z.cs")]
+    [InlineData("Zeta", "Zeta.Last", "Lib/Z.cs")]
+    [InlineData("zeta", "Zeta.Last", "Lib/Z.cs")]
+    [InlineData("ärzte", "Ångström.Ärzte", "Lib/U.cs")]
+    [InlineData("ångström", "Ångström.Ärzte", "Lib/U.cs")]
+    public void ContainerFindsADeclarationBehindManyWithItsName(string container, string type, string path)
+    {
+        string many = string.Join('\n', Enumerable.Range(0, 120).Select(number =>
+            $"public class Many{number} {{ public void Close() {{ }} }}"));
+        WithFiles(
+        [
+            ("Lib/Lib.csproj", Project("net10.0", "", "")),
+            ("Lib/A.cs", $"namespace Lib;\n{many}"),
+            ("Lib/Z.cs", "namespace Zeta;\npublic class Last { public void Close() { } }"),
+            ("Lib/U.cs", "namespace Ångström;\npublic class Ärzte { public void Close() { } }"),
+            ("Lib/G.cs", "public class Global { }"),
+        ], tools =>
+        {
+            string documentationId = $"M:{type}.Close";
+            Assert.Equal(documentationId, DocumentationId(Exact(() =>
+                tools.Definition(name: "Close", container: container, timeoutMs: 60000))));
+            Assert.Equal(documentationId, DocumentationId(SemanticRetry.ParseWithRetry(() =>
+                    tools.ContextPack("Close", container: container, timeoutMs: 60000),
+                result => result.TryGetProperty("symbol", out _), "context_pack")));
+            Assert.Equal(path, JsonDocument.Parse(tools.Impact(name: "Close", container: container))
+                .RootElement.GetProperty("declaration").GetProperty("path").GetString());
+
+            tools.TestOnlySemanticFailureReason = "semantic_unavailable";
+            foreach (string answer in new[]
+                     {
+                         tools.Definition(name: "Close", container: container),
+                         tools.ContextPack("Close", container: container),
+                     })
+            {
+                Assert.Equal(path, Assert.Single(JsonDocument.Parse(answer).RootElement
+                    .GetProperty("declarations").EnumerateArray()).GetProperty("path").GetString());
+            }
+            Assert.Equal("Lib/G.cs", JsonDocument.Parse(tools.Impact(name: "Global", container: ""))
+                .RootElement.GetProperty("declaration").GetProperty("path").GetString());
+        });
+    }
+
     /// <summary>Lines 3 to 9 hold declarations that only their containers tell apart.</summary>
     private static void WithSharedNames(Action<NavigationTools> assert) => WithFiles(
     [

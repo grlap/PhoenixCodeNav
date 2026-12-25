@@ -872,13 +872,7 @@ public sealed partial class NavigationTools
         }
         string? semanticReason = ExpandReason(semanticPartialReason ?? semanticFailReason);
         var indexedDecls = q.SearchSymbols(name, "exact", null, 5,
-            includeGenerated: false, language: "cs");
-        if (container is { } c)
-        {
-            indexedDecls = indexedDecls.Where(h =>
-                (h.Container?.Contains(c, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (h.Ns?.Contains(c, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
-        }
+            includeGenerated: false, language: "cs", container: container);
         // Same compiled-declaration preference as impact (3tz gate parity): the semantic path is
         // already gated via ResolveSemanticTarget; this indexed fallback wasn't.
         var orphanedIdx = q.OrphanedPaths(indexedDecls.Select(d => d.FilePath).Distinct(StringComparer.Ordinal).ToList());
@@ -1067,13 +1061,7 @@ public sealed partial class NavigationTools
         var decls = pinned is not null
             ? new List<SymbolHit> { pinned }
             : q.SearchSymbols(name, "exact", null, 10, includeGenerated: true,
-                language: "cs");
-        if (pinned is null && container is { } c) // a handle outranks container, like references
-        {
-            decls = decls.Where(h =>
-                (h.Container?.Contains(c, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (h.Ns?.Contains(c, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
-        }
+                language: "cs", container: container);
         // Prefer a COMPILED declaration for ownership — the 3tz resolution-gate parity this
         // indexed path never got (field 0.7.4: the ORPHANED Core copy of the flagship interface
         // sorted first, ProjectsContaining(orphanedPath) came back empty, owner stayed null, and

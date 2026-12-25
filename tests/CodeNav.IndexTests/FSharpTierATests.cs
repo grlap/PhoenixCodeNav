@@ -1814,7 +1814,7 @@ public class FSharpTierATests
                 match: "exact", lang: "vb"));
             Assert.Equal("bad_request", invalidLanguage.GetProperty("error").GetString());
             Assert.Equal("lang", invalidLanguage.GetProperty("field").GetString());
-            Assert.Equal(["csharp", "fsharp"], invalidLanguage.GetProperty("validValues")
+            Assert.Equal(["csharp", "fsharp", "cs", "fs"], invalidLanguage.GetProperty("validValues")
                 .EnumerateArray().Select(value => value.GetString()!).ToArray());
         }
     }
