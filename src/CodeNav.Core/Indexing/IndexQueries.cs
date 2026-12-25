@@ -2770,6 +2770,17 @@ public sealed partial class IndexQueries : IDisposable
         return result;
     }
 
+    /// <summary>The indexed .props and .targets files that contain an identifier with this prefix.</summary>
+    public List<string> BuildFilesWithTokenPrefix(string prefix,
+        CancellationToken cancellationToken = default) =>
+        QueryCancellable(
+            """
+            SELECT f.path FROM fts_content JOIN files f ON f.id = fts_content.rowid
+            WHERE fts_content MATCH $q AND (f.path LIKE '%.props' OR f.path LIKE '%.targets')
+            ORDER BY f.path
+            """,
+            reader => reader.GetString(0), cancellationToken, ("$q", $"\"{prefix}\"*"));
+
     /// <summary>Nearest indexed Directory.Packages.props authority plus its targeted identity and
     /// bounded indexed content. The batched lookup lets warm C# semantic workspaces notice central
     /// version changes without broad workspace invalidation or live-filesystem authority.</summary>

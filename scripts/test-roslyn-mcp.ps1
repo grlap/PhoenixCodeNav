@@ -1468,6 +1468,11 @@ function Get-FSharpOverviewCounts($Overview) {
     }
 }
 
+$friendTelemetryResult = if ([string]$baseline.target.friendRelationshipConfidence -eq "exact") {
+    "exact"
+} else {
+    "partial"
+}
 $evidence = [ordered]@{
     baseline = $baseline.name
     phoenixBuild = $null
@@ -1611,7 +1616,7 @@ try {
     # Run the exact references canary as the first semantic operation. Besides preserving the
     # correctness gate, this makes the emitted semanticOp record a reproducible cold-path sample
     # for compilationPreparation/documentScope/findReferences attribution on the pinned corpus.
-    $referencesCall = Invoke-ReferencesWithTelemetry $writer @{ symbolId = $targetHandle; mode = "auto"; maxProjects = 0; maxFiles = 1000; samplesPerGroup = 20; timeoutMs = 60000 } "partial"
+    $referencesCall = Invoke-ReferencesWithTelemetry $writer @{ symbolId = $targetHandle; mode = "auto"; maxProjects = 0; maxFiles = 1000; samplesPerGroup = 20; timeoutMs = 60000 } $friendTelemetryResult
     $references = $referencesCall.Payload
     $evidence.results.references = $references
     Test-IntegrationCase "semantic references" {
@@ -1622,7 +1627,7 @@ try {
         Assert-Equal ([int]$baseline.target.referenceCount) ([int]$references.totalReferences) "Reference count changed"
         Assert-Equal ([int]$baseline.target.referenceProjects) @($references.groups).Count "Reference-project count changed"
     }
-    $referencesWarmCall = Invoke-ReferencesWithTelemetry $writer @{ symbolId = $targetHandle; mode = "auto"; maxProjects = 0; maxFiles = 1000; samplesPerGroup = 20; timeoutMs = 60000 } "partial"
+    $referencesWarmCall = Invoke-ReferencesWithTelemetry $writer @{ symbolId = $targetHandle; mode = "auto"; maxProjects = 0; maxFiles = 1000; samplesPerGroup = 20; timeoutMs = 60000 } $friendTelemetryResult
     $referencesWarm = $referencesWarmCall.Payload
     $evidence.results.referencesWarm = $referencesWarm
     Test-IntegrationCase "warm semantic references parity" {
@@ -2179,7 +2184,7 @@ try {
         Assert-Equal $targetHandle ([string]$secondTarget[0].symbolId) "Second client saw a different index handle"
     }
 
-    $secondReferencesCall = Invoke-ReferencesWithTelemetry $secondClient @{ symbolId = [string]$secondTarget[0].symbolId; mode = "auto"; maxProjects = 0; maxFiles = 1000; samplesPerGroup = 20; timeoutMs = 60000 } "partial"
+    $secondReferencesCall = Invoke-ReferencesWithTelemetry $secondClient @{ symbolId = [string]$secondTarget[0].symbolId; mode = "auto"; maxProjects = 0; maxFiles = 1000; samplesPerGroup = 20; timeoutMs = 60000 } $friendTelemetryResult
     $secondReferences = $secondReferencesCall.Payload
     $evidence.results.secondClientReferences = $secondReferences
     $secondReferenceTelemetry = $secondReferencesCall.Telemetry

@@ -99,9 +99,17 @@ Some gaps have no cause yet:
   the workspace. Phoenix compiles the consumer without them.
 - A use that the compiler cannot bind to anything, and a target-typed `new(...)` for which it cannot
   choose a constructor. They are missing from the answer.
-- Access to internal members that Phoenix does not know, because the grant has a key or a condition or
-  comes from an imported file. If it knows no other grant of the project, an answer can even be
-  `exact` although uses in the friend assembly are missing.
+- Public members in a friend assembly that Phoenix does not know or that only some builds have. A use
+  is missing when the code reaches the member through an internal one, and a call that such a build
+  binds to an internal overload is reported for a public one. Only answers about internal symbols say
+  that a friend may be missing.
+- A friend assembly that a build file outside the project file and its nearest `Directory.Build` files
+  takes back. Phoenix still gives it access.
+- What a target does to the source files that the compiler gets. Phoenix reads targets, but it does not
+  run them.
+- Friend assemblies that an SDK or a package names, and friends whose own `AssemblyName` is not a
+  literal in the project file. Phoenix knows such a project by its file name, so the grant does not
+  match.
 - Projects that name a type only through an alias declared in a `Using` item, and projects that
   create a class or struct only with `new(...)`. A search for the type does not consider them. A
   search for a constructor does, but an implicit or a primary constructor cannot be searched for.
@@ -416,12 +424,27 @@ for code identifiers.
    complete and carries measured `responseBudget` exception metadata rather than being truncated
    or rejected.
 
-   Literal local SDK `InternalsVisibleTo` items are modeled, but imported or package/build authority
-   remains explicitly unproven. For internal symbols, the selected dependent consumer scan—not the
-   projects that happened to produce compiler-bound result groups—decides whether that uncertainty
-   can affect the answer. A candidate that cannot bind because the grant was not modeled therefore
-   keeps `project_model_unproven` instead of allowing an incomplete same-assembly result to certify
-   itself as exact.
+   A project gives other assemblies access to its internal members with `InternalsVisibleTo`. Phoenix
+   compiles every project without a key, so it matches these friends by their simple name and ignores
+   the keys. It takes the names from the project file, from its nearest `Directory.Build` files and
+   from the source.
+
+   Only a grant that every build has is applied. A grant can also depend on the configuration, the
+   target framework or an `#if` that is not active, a target can take it back, and an item of a project
+   without an SDK needs a build file that writes the attribute. With such a grant, the friend could bind
+   to an internal overload where the build that Phoenix models uses a public one. Phoenix therefore
+   treats the friend as unproven.
+
+   A friend can also stay unknown: when the name cannot be computed, as in `Include="@(Partner)"`, when
+   a target names it or a build file writes the attribute in another way, or when the project imports a
+   file that Phoenix does not read and another `.props` or `.targets` file in the workspace contains a
+   grant. The last rule also applies to a project file of the same name
+   in another directory, because Phoenix does not read its `Directory.Build` files.
+
+   A use in an unknown or unproven friend does not bind, so nothing in the results shows that it is
+   missing. For an internal symbol, the projects that were searched therefore decide, not those with
+   results: if one of them is not a known friend, the answer is `project_model_unproven`.
+   `type_hierarchy` answers the same when the compiler denies access to a base type.
 
 `open_operations_portal` is an explicit operational tool outside the navigation layers. It starts
 or reuses the separately packaged, loopback-only, read-only portal for the current workspace and

@@ -548,14 +548,11 @@ public sealed class CSharpReferenceWiringTests
     }
 
     [Fact]
-    public void ProjectThatMakesTheAnswerUnprovenIsNamedBeforeItsConsumersDependencies()
+    public void OnlyTheProjectWhoseFriendsMatterIsNamedAsUnproven()
     {
-        const string friend = "<ItemGroup><InternalsVisibleTo Include=\"Middle\" /></ItemGroup>";
+        const string friend = "<ItemGroup><InternalsVisibleTo Include=\"@(Partner)\" /></ItemGroup>";
         WithFiles(
         [
-            ("Directory.Build.targets", """
-                <Project><ItemGroup><InternalsVisibleTo Remove="Other" /></ItemGroup></Project>
-                """),
             ("Zeta/Zeta.csproj", Project("net10.0", "", friend)),
             ("Zeta/Secret.cs", "namespace Zeta { internal static class Secret { } }"),
             ("Alpha/Alpha.csproj", Project("net10.0", "", friend)),
@@ -572,7 +569,7 @@ public sealed class CSharpReferenceWiringTests
                 json => json.TryGetProperty("totalReferences", out _), "references");
             Assert.Contains("project_model_unproven", result.GetProperty("partialReason").GetString(),
                 StringComparison.Ordinal);
-            Assert.Equal(["Zeta", "Middle", "Alpha"], result.GetProperty("coverage")
+            Assert.Equal(["Zeta"], result.GetProperty("coverage")
                 .GetProperty("unprovenFriendAssemblyProjects").EnumerateArray()
                 .Select(project => project.GetString()));
         });

@@ -147,7 +147,7 @@ public sealed class RoslynHarnessLifecycleTests : IDisposable
             fixture.GetProperty("countsProvenanceDetail").GetString());
         Assert.DoesNotContain("disproves",
             fixture.GetProperty("countsProvenanceDetail").GetString());
-        Assert.Contains("eight unproven friend-assembly projects",
+        Assert.Contains("Coverage names Microsoft.CodeAnalysis.Workspaces as unproven",
             fixture.GetProperty("countsProvenanceDetail").GetString());
         Assert.Equal("external/fsharp",
             fsharpFixture.GetProperty("defaultWorkspace").GetString());
@@ -188,17 +188,17 @@ public sealed class RoslynHarnessLifecycleTests : IDisposable
             fsharpFixture.GetProperty("countsProvenanceDetail").GetString());
         Assert.Contains("Fresh isolated indexes are created every run",
             fsharpFixture.GetProperty("countsProvenanceDetail").GetString());
-        Assert.Equal("indexed",
+        Assert.Equal("exact",
             fixture.GetProperty("target").GetProperty("friendRelationshipConfidence").GetString());
-        Assert.Equal("project_model_unproven",
+        Assert.Equal("",
             fixture.GetProperty("target").GetProperty("friendRelationshipPartialReason").GetString());
         Assert.Equal("T:Microsoft.CodeAnalysis.Host.ICompilationFactoryService",
             fixture.GetProperty("target").GetProperty("documentationCommentId").GetString());
-        Assert.Equal(8, fixture.GetProperty("target")
+        Assert.Equal(1, fixture.GetProperty("target")
             .GetProperty("referencesUnprovenFriendAssemblyProjects").GetArrayLength());
-        Assert.Equal(8, fixture.GetProperty("target")
+        Assert.Equal(1, fixture.GetProperty("target")
             .GetProperty("implementationsUnprovenFriendAssemblyProjects").GetArrayLength());
-        Assert.Equal(8, fixture.GetProperty("target")
+        Assert.Equal(1, fixture.GetProperty("target")
             .GetProperty("typeHierarchyUnprovenFriendAssemblyProjects").GetArrayLength());
         Assert.Equal(47,
             fixture.GetProperty("target").GetProperty("referenceCount").GetInt32());

@@ -87,6 +87,73 @@ public sealed class InternalsVisibleToSemanticTests
         }
     }
 
+    // Phoenix compiles every project without a key, so a key is no reason to deny access.
+    public static TheoryData<string, string> KeyedGenerationShapes => new()
+    {
+        {
+            "PublicKey metadata",
+            SdkContractsProject("""
+                <ItemGroup><InternalsVisibleTo Include="Friend.Consumer" PublicKey="001122" /></ItemGroup>
+                """)
+        },
+        {
+            "Key update",
+            SdkContractsProject("""
+                <ItemGroup>
+                  <InternalsVisibleTo Include="Friend.Consumer" />
+                  <InternalsVisibleTo Update="Friend.Consumer" Key="001122" />
+                </ItemGroup>
+                """)
+        },
+        {
+            "item-definition PublicKey",
+            SdkContractsProject("""
+                <ItemDefinitionGroup>
+                  <InternalsVisibleTo><PublicKey>001122</PublicKey></InternalsVisibleTo>
+                </ItemDefinitionGroup>
+                <ItemGroup><InternalsVisibleTo Include="Friend.Consumer" /></ItemGroup>
+                """)
+        },
+        {
+            "signed project",
+            SdkContractsProject("""
+                <PropertyGroup>
+                  <SignAssembly>true</SignAssembly>
+                  <PublicSign>true</PublicSign>
+                  <AssemblyOriginatorKeyFile>friend.snk</AssemblyOriginatorKeyFile>
+                </PropertyGroup>
+                <ItemGroup><InternalsVisibleTo Include="Friend.Consumer" /></ItemGroup>
+                """)
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(KeyedGenerationShapes))]
+    public void KeyDoesNotDenyCompilerAccess(string _, string contractsProject)
+    {
+        string root = Directory.CreateTempSubdirectory("codenav-ivt-keyed").FullName;
+        try
+        {
+            WriteWorkspace(root, contractsProject);
+            string dbPath = IndexBuilder.DefaultDbPath(root);
+            IndexBuilder.Build(root, dbPath);
+            using var manager = new IndexManager(root, dbPath);
+            manager.Start();
+            Assert.True(WaitUntil(() => manager.IsQueryable, 20000));
+            using var semantic = new SemanticService(manager, enableRoslynPersistence: false);
+            var tools = new NavigationTools(manager, semantic);
+
+            JsonElement implementations = SemanticRetry.ParseExactWithRetry(() =>
+                tools.Implementations(name: "ISecretContract", arity: 0, timeoutMs: 60000));
+
+            Assert.Equal(1, implementations.GetProperty("implementations").GetArrayLength());
+        }
+        finally
+        {
+            TestWorkspaceCleanup.DeleteWorkspace(root);
+        }
+    }
+
     public static TheoryData<string, string> UnsupportedGenerationShapes => new()
     {
         {
@@ -119,70 +186,10 @@ public sealed class InternalsVisibleToSemanticTests
                 """)
         },
         {
-            "PublicKey metadata",
-            SdkContractsProject("""
-                <ItemGroup><InternalsVisibleTo Include="Friend.Consumer" PublicKey="001122" /></ItemGroup>
-                """)
-        },
-        {
-            "Key update",
-            SdkContractsProject("""
-                <ItemGroup>
-                  <InternalsVisibleTo Include="Friend.Consumer" />
-                  <InternalsVisibleTo Update="Friend.Consumer" Key="001122" />
-                </ItemGroup>
-                """)
-        },
-        {
-            "item-definition PublicKey",
-            SdkContractsProject("""
-                <ItemDefinitionGroup>
-                  <InternalsVisibleTo><PublicKey>001122</PublicKey></InternalsVisibleTo>
-                </ItemDefinitionGroup>
-                <ItemGroup><InternalsVisibleTo Include="Friend.Consumer" /></ItemGroup>
-                """)
-        },
-        {
-            "SignAssembly=true",
-            SdkContractsProject("""
-                <PropertyGroup><SignAssembly>true</SignAssembly></PropertyGroup>
-                <ItemGroup><InternalsVisibleTo Include="Friend.Consumer" /></ItemGroup>
-                """)
-        },
-        {
-            "PublicSign=true",
-            SdkContractsProject("""
-                <PropertyGroup><PublicSign>true</PublicSign></PropertyGroup>
-                <ItemGroup><InternalsVisibleTo Include="Friend.Consumer" /></ItemGroup>
-                """)
-        },
-        {
-            "AssemblyOriginatorKeyFile",
-            SdkContractsProject("""
-                <PropertyGroup><AssemblyOriginatorKeyFile>friend.snk</AssemblyOriginatorKeyFile></PropertyGroup>
-                <ItemGroup><InternalsVisibleTo Include="Friend.Consumer" /></ItemGroup>
-                """)
-        },
-        {
             "mixed-case GenerateAssemblyInfo",
             SdkContractsProject("""
                 <PropertyGroup><generateassemblyinfo>false</generateassemblyinfo></PropertyGroup>
                 <ItemGroup><InternalsVisibleTo Include="Friend.Consumer" /></ItemGroup>
-                """)
-        },
-        {
-            "mixed-case SignAssembly",
-            SdkContractsProject("""
-                <PropertyGroup><signassembly>true</signassembly></PropertyGroup>
-                <ItemGroup><InternalsVisibleTo Include="Friend.Consumer" /></ItemGroup>
-                """)
-        },
-        {
-            "mixed-case item PublicKey",
-            SdkContractsProject("""
-                <ItemGroup>
-                  <InternalsVisibleTo Include="Friend.Consumer"><publickey>001122</publickey></InternalsVisibleTo>
-                </ItemGroup>
                 """)
         },
         {
@@ -281,20 +288,23 @@ public sealed class InternalsVisibleToSemanticTests
     }
 
     [Fact]
-    public void ImportedFriendAuthorityReturnsCandidatesWithoutClaimingExactness()
+    public void UnknownFriendKeepsTheFoundCandidatesFromBeingExact()
     {
         string root = Directory.CreateTempSubdirectory("codenav-ivt-imported").FullName;
         try
         {
-            WriteWorkspace(root, grantInternals: true);
-            File.WriteAllText(Path.Combine(root, "Directory.Build.targets"),
-                """
-                <Project>
-                  <ItemGroup>
-                    <InternalsVisibleTo Remove="Friend.Consumer" />
-                  </ItemGroup>
-                </Project>
-                """);
+            // Friend.Consumer is a known friend. Partner contains the same code, and Phoenix cannot
+            // know whether the item list names it.
+            WriteWorkspace(root, SdkContractsProject("""
+                <ItemGroup><InternalsVisibleTo Include="Friend.Consumer;@(Partner)" /></ItemGroup>
+                """));
+            string partner = Path.Combine(root, "Partner");
+            Directory.CreateDirectory(partner);
+            File.WriteAllText(Path.Combine(partner, "Partner.csproj"),
+                File.ReadAllText(Path.Combine(root, "Consumer", "Consumer.csproj"))
+                    .Replace("Friend.Consumer", "Friend.Partner", StringComparison.Ordinal));
+            File.Copy(Path.Combine(root, "Consumer", "SecretImplementation.cs"),
+                Path.Combine(partner, "SecretImplementation.cs"));
             string dbPath = IndexBuilder.DefaultDbPath(root);
             IndexBuilder.Build(root, dbPath);
 
@@ -316,7 +326,7 @@ public sealed class InternalsVisibleToSemanticTests
             JsonElement hierarchy = ParseUnproven(() => tools.TypeHierarchy(
                 name: "ISecretContract", arity: 0, timeoutMs: 60000));
             JsonElement definition = ParseUnproven(() => tools.Definition(
-                name: "ISecretContract", path: "Consumer/SecretImplementation.cs", line: 2,
+                name: "ISecretContract", path: "Partner/SecretImplementation.cs", line: 2,
                 mode: "semantic", timeoutMs: 60000));
             JsonElement references = ParseUnproven(() => tools.References(
                 name: "ISecretContract", path: "Contracts/ISecretContract.cs", line: 2,
@@ -335,12 +345,11 @@ public sealed class InternalsVisibleToSemanticTests
                 name: "Run", path: "Contracts/ISecretContract.cs", line: 4,
                 timeoutMs: 60000));
             JsonElement callees = ParseUnproven(() => tools.Callees(
-                name: "Invoke", path: "Consumer/SecretImplementation.cs", line: 6,
+                name: "Invoke", path: "Partner/SecretImplementation.cs", line: 6,
                 timeoutMs: 60000));
 
-            // Phoenix deliberately keeps the useful local-model candidate, but an imported target
-            // can revoke that grant. The relationship must therefore never be advertised as an
-            // exact fact from the real build.
+            // What the known friend contains is found, but the same code in the other project does
+            // not bind. The answer must not claim to be complete.
             Assert.Equal(1, implementations.GetProperty("implementations").GetArrayLength());
             Assert.Equal("indexed",
                 implementations.GetProperty("meta").GetProperty("confidence").GetString());
@@ -386,20 +395,14 @@ public sealed class InternalsVisibleToSemanticTests
     }
 
     [Fact]
-    public void ImportedFriendAuthorityCannotBecomeExactWhenExternalCandidatesDoNotBind()
+    public void UnknownFriendIsReportedAlsoWhenItsCandidatesDoNotBind()
     {
         string root = Directory.CreateTempSubdirectory("codenav-ivt-unbound").FullName;
         try
         {
-            WriteWorkspace(root, grantInternals: true);
-            File.WriteAllText(Path.Combine(root, "Directory.Build.targets"),
-                """
-                <Project>
-                  <ItemGroup>
-                    <InternalsVisibleTo Remove="Friend.Consumer" />
-                  </ItemGroup>
-                </Project>
-                """);
+            WriteWorkspace(root, SdkContractsProject("""
+                <ItemGroup><InternalsVisibleTo Include="@(Partner)" /></ItemGroup>
+                """));
             File.WriteAllText(Path.Combine(root, "Contracts", "ContractFactory.cs"),
                 """
                 namespace FriendContracts;
@@ -411,8 +414,8 @@ public sealed class InternalsVisibleToSemanticTests
             File.WriteAllText(Path.Combine(root, "Consumer", "SecretImplementation.cs"),
                 """
                 namespace FriendConsumer;
-                // ISecretContract is a candidate in this dependent project, but the imported
-                // authority can revoke access before the compiler binds a reference site.
+                // ISecretContract is a candidate in this dependent project, but nothing says
+                // whether the project is a friend.
                 internal sealed class UnrelatedConsumer { }
                 """);
 

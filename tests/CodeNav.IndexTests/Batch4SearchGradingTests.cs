@@ -1438,6 +1438,7 @@ public class Batch4SearchGradingTests : IClassFixture<IndexFixture>, IAsyncLifet
         Assert.Contains("startupPriorSchema", startupRebuildEvidence);
         Assert.Contains("existing-index migration or recovery", startupRebuildEvidence);
         string friendAssembly = Summary("friend-assembly-semantics");
+        Assert.Contains("since v0.12.118 by simple name (keys ignored)", friendAssembly);
         Assert.Contains("since v0.12.69", friendAssembly);
         Assert.Contains("references census uses its selected consumer scan", friendAssembly);
         Assert.Contains("candidates with no compiler-bound result site", friendAssembly);

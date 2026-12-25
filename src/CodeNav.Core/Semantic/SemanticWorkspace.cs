@@ -13,9 +13,8 @@ public sealed record ClusterCoverage(
     // Every project in the workspace, including those that only earlier calls requested. They stay
     // loaded for later calls and do not take part in the answer.
     int SolutionProjects = 0,
-    // Projects whose locally modeled InternalsVisibleTo attributes can be changed by imported
-    // MSBuild authority. Friend-only relationships involving these projects are candidates, not
-    // exact facts from the real build.
+    // Projects that may give access to their internal members to an assembly that Phoenix does not
+    // know, or only in some builds. A use in such an assembly does not bind, so it can be missing.
     IReadOnlyList<string>? UnprovenFriendAssemblyProjects = null,
     // Stable per-project causes for failures that have an actionable semantic contract. The
     // existing FailedProjects list remains the compatibility carrier for every failed load.
@@ -120,7 +119,7 @@ public sealed partial class SemanticWorkspace : IDisposable
         public required (long Count, long Sum) Fingerprint { get; set; }
         public required string ModelIdentity { get; init; }
         public required CSharpCompilerProfile? CompilerProfile { get; init; }
-        public required bool UnprovenFriendAssemblyAuthority { get; init; }
+        public required CSharpFriendAssemblies FriendAssemblies { get; init; }
         public required int ResolvedPackageDllCount { get; init; }
         public long LastUse { get; set; }
         public ProjectResources? Resources { get; init; }

@@ -1772,9 +1772,8 @@ public sealed partial class SemanticService : IDisposable
                 .ToList();
 
             // Review r2: materialize BEFORE the emit — see DefinitionAsync.
-            bool projectModelUnproven = FriendAssemblyAuthorityUnproven(symbol,
-                    results.Select(result => result.Declaration.Assembly ?? ""), coverage) ||
-                CompilerInputsUnproven(symbol, potentialAccessingProjects, coverage);
+            bool projectModelUnproven = IsProjectModelUnproven(symbol, potentialAccessingProjects,
+                coverage);
             var payload = new SemanticImplementations(Describe(symbol), results, coverage, skipped,
                 deadlineExhausted,
                 ClusterLoadMs: clusterLoadMs,
@@ -2841,17 +2840,14 @@ public sealed partial class SemanticService : IDisposable
         {
             Solution solution = lease.Solution;
             ClusterCoverage coverage = lease.Coverage;
-            if (coverage.UnprovenFriendAssemblyProjects is { Count: > 1 } unprovenFriends)
+            if (coverage.UnprovenFriendAssemblyProjects is { Count: > 0 } unprovenFriends)
             {
-                // A response names only the first few. Those that decide about the answer go first:
-                // the declaring project, then the projects whose code was a candidate.
-                var candidates = potentialAccessingProjects.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                // The friends of the other projects do not decide who can use this symbol.
                 coverage = coverage with
                 {
                     UnprovenFriendAssemblyProjects = unprovenFriends
-                        .OrderByDescending(project => project.Equals(owningProject,
+                        .Where(project => project.Equals(owningProject,
                             StringComparison.OrdinalIgnoreCase))
-                        .ThenByDescending(candidates.Contains)
                         .ToList(),
                 };
             }
@@ -2957,19 +2953,25 @@ public sealed partial class SemanticService : IDisposable
         return string.CompareOrdinal(kind ?? "", right.Kind ?? "");
     }
 
+    /// <summary>Whether one of these projects may be a friend that Phoenix does not know. The uses in a
+    /// known friend are bound, so it does not matter.</summary>
     private static bool FriendAssemblyAuthorityUnproven(ISymbol symbol,
         IEnumerable<string> accessingProjects, ClusterCoverage? coverage)
     {
-        string? declaringAssembly = symbol.ContainingAssembly?.Name;
-        if (declaringAssembly is null || !RequiresFriendAssemblyAccess(symbol) ||
+        if (symbol.ContainingAssembly is not { } declaring || !RequiresFriendAssemblyAccess(symbol) ||
             coverage?.UnprovenFriendAssemblyProjects is not { Count: > 0 } unproven ||
-            !unproven.Contains(declaringAssembly, StringComparer.OrdinalIgnoreCase))
+            !unproven.Contains(declaring.Name, StringComparer.OrdinalIgnoreCase))
         {
             return false;
         }
+        HashSet<string> known = declaring.GetAttributes()
+            .Where(attribute =>
+                attribute.AttributeClass?.ToDisplayString() == CSharpFriendAssemblies.AttributeType)
+            .Select(attribute => attribute.ConstructorArguments.FirstOrDefault().Value as string ?? "")
+            .Append(declaring.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return accessingProjects.Any(project =>
-            !string.IsNullOrWhiteSpace(project) &&
-            !project.Equals(declaringAssembly, StringComparison.OrdinalIgnoreCase));
+            !string.IsNullOrWhiteSpace(project) && !known.Contains(project));
     }
 
     private static bool RequiresFriendAssemblyAccess(ISymbol symbol)

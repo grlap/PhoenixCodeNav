@@ -17,6 +17,23 @@ public sealed partial class SemanticService
         FriendAssemblyAuthorityUnproven(symbol, accessingProjects, coverage) ||
         CompilerInputsUnproven(symbol, accessingProjects, coverage);
 
+    /// <summary>The projects that declare a base of this type to which the compiler denies access. The
+    /// code compiles in the real build, so Phoenix does not know a friend of these projects, and what
+    /// the type inherits through such a base is missing.</summary>
+    private static string[] ProjectsWithAnInaccessibleBase(INamedTypeSymbol type)
+    {
+        var bases = new List<INamedTypeSymbol>(type.AllInterfaces);
+        for (INamedTypeSymbol? current = type.BaseType; current is not null; current = current.BaseType)
+            bases.Add(current);
+        return bases.OfType<IErrorTypeSymbol>()
+            .Where(item => item.CandidateReason == CandidateReason.Inaccessible)
+            .SelectMany(item => item.CandidateSymbols)
+            .Select(candidate => candidate.ContainingAssembly?.Name)
+            .OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
     private static bool CompilerInputsUnproven(ISymbol symbol,
         IEnumerable<string> accessingProjects, ClusterCoverage? coverage)
     {

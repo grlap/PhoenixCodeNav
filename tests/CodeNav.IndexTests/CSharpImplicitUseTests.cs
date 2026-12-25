@@ -252,16 +252,13 @@ public sealed class CSharpImplicitUseTests
     }
 
     [Theory]
-    [InlineData("<InternalsVisibleTo Include=\"App\" />", "", null)]
-    // Phoenix does not read the second file, so it knows that it may not know every friend.
-    [InlineData("<InternalsVisibleTo Include=\"Other\" />", "<InternalsVisibleTo Include=\"App\" />",
-        "project_model_unproven")]
-    public void FriendThatDoesNotNameTheTypeIsSearched(string projectGrant, string importedGrant,
-        string? reason)
+    [InlineData("<InternalsVisibleTo Include=\"App\" />", null)]
+    [InlineData("<InternalsVisibleTo Include=\"@(Partner)\" />", "project_model_unproven")]
+    public void FriendThatDoesNotNameTheTypeIsSearched(string grant, string? reason)
     {
         WithFiles(
         [
-            ("Lib/Lib.csproj", Project("net10.0", "", $"<ItemGroup>{projectGrant}</ItemGroup>")),
+            ("Lib/Lib.csproj", Project("net10.0", "", $"<ItemGroup>{grant}</ItemGroup>")),
             ("Lib/Api.cs", """
                 namespace Lib
                 {
@@ -274,9 +271,6 @@ public sealed class CSharpImplicitUseTests
                 """),
             ("App/App.csproj", Project("net10.0", "", ReferenceTo("Lib"))),
             ("App/Use.cs", "namespace App { class Use { void Start() { Lib.Things.One(new(1)); } } }"),
-            .. importedGrant.Length == 0
-                ? Array.Empty<(string, string)>()
-                : [("Directory.Build.targets", $"<Project><ItemGroup>{importedGrant}</ItemGroup></Project>")],
         ], tools =>
         {
             int found = reason is null ? 1 : 0;

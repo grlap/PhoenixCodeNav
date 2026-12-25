@@ -138,6 +138,7 @@ public sealed partial class SemanticWorkspace
         public required string RelativePath { get; init; }
         public required string FullPath { get; init; }
         public SourceText? Text { get; set; }
+        public bool MayNameFriends { get; set; }
     }
 
     private sealed record PreparedMetadataCandidate(
@@ -155,7 +156,7 @@ public sealed partial class SemanticWorkspace
         public required ProjectResources? Resources { get; init; }
         public required CSharpCompilerProfile? CompilerProfile { get; init; }
         public required IReadOnlyList<MetadataReference> FrameworkReferences { get; init; }
-        public required bool UnprovenFriendAssemblyAuthority { get; init; }
+        public required CSharpFriendAssemblies FriendAssemblies { get; init; }
         public required int ResolvedPackageDllCount { get; init; }
         public required long ParseTicks { get; init; }
         public required long ReadTicks { get; init; }
@@ -179,7 +180,7 @@ public sealed partial class SemanticWorkspace
                 Resources = null,
                 CompilerProfile = null,
                 FrameworkReferences = [],
-                UnprovenFriendAssemblyAuthority = false,
+                FriendAssemblies = new CSharpFriendAssemblies(),
                 ResolvedPackageDllCount = 0,
                 ParseTicks = 0,
                 ReadTicks = 0,
@@ -211,11 +212,18 @@ public sealed partial class SemanticWorkspace
                 foreach (PreparedSource source in Sources)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (source.Text is not null) continue;
-                    string? indexed = queries.ContentByPathBounded(
-                        source.RelativePath, DeltaRefresher.MaxIndexedFileBytes,
-                        cancellationToken);
-                    if (indexed is not null) source.Text = SourceText.From(indexed);
+                    if (source.Text is null)
+                    {
+                        string? indexed = queries.ContentByPathBounded(
+                            source.RelativePath, DeltaRefresher.MaxIndexedFileBytes,
+                            cancellationToken);
+                        if (indexed is null) continue;
+                        source.Text = SourceText.From(indexed);
+                        source.MayNameFriends = indexed.Contains(CSharpFriendAssemblies.GrantName,
+                            StringComparison.Ordinal);
+                    }
+                    if (source.MayNameFriends)
+                        FriendAssemblies.AddSource(source.Text, CompilerProfile!.ParseOptions);
                 }
 
                 long retained = SaturatingAdd(PreparedProjectOverheadBytes,
@@ -246,12 +254,14 @@ public sealed partial class SemanticWorkspace
                         name: generatedName,
                         loader: TextLoader.From(TextAndVersion.Create(text, VersionStamp.Create()))));
                 }
-                if (Parsed.InternalsVisibleTo is { Count: > 0 } friendAssemblies)
-                    AddGenerated("__PhoenixCodeNav.InternalsVisibleTo.g.cs",
-                        InternalsVisibleToSource(friendAssemblies));
-                // Global usings alone must not make a project without readable sources look loaded.
-                if (documents.Count > 0 && CompilerProfile?.GlobalUsingsSource is { } globalUsings)
-                    AddGenerated("__PhoenixCodeNav.GlobalUsings.g.cs", globalUsings);
+                // Generated inputs alone must not make a project without readable sources look loaded.
+                if (documents.Count > 0)
+                {
+                    if (FriendAssemblies.GeneratedSource is { } friends)
+                        AddGenerated(CSharpFriendAssemblies.GeneratedDocumentName, friends);
+                    if (CompilerProfile?.GlobalUsingsSource is { } globalUsings)
+                        AddGenerated("__PhoenixCodeNav.GlobalUsings.g.cs", globalUsings);
+                }
 
                 Resources.ResizeProjectReservation(retained);
                 Documents = documents;
@@ -858,6 +868,8 @@ public sealed partial class SemanticWorkspace
 
                 List<SemanticProjectEdge> requestedEdges =
                     queries.SemanticProjectEdges(requested, cancellationToken);
+                List<string> friendGrantingBuildFiles = queries.BuildFilesWithTokenPrefix(
+                    CSharpFriendAssemblies.GrantName, cancellationToken);
                 Dictionary<string, CSharpReferenceNode> requestedReferences =
                     DeclaredReferences(rowsByProject, requestedEdges);
                 Dictionary<string, HashSet<string>> ensuredByProject =
@@ -1119,8 +1131,7 @@ public sealed partial class SemanticWorkspace
                                     Fingerprint = project.Identity.Fingerprint,
                                     ModelIdentity = project.Identity.ModelIdentity,
                                     CompilerProfile = project.CompilerProfile,
-                                    UnprovenFriendAssemblyAuthority =
-                                        project.UnprovenFriendAssemblyAuthority,
+                                    FriendAssemblies = project.FriendAssemblies,
                                     ResolvedPackageDllCount = project.ResolvedPackageDllCount,
                                     LastUse = 0,
                                     Resources = handle.TransferResources(),
@@ -1218,7 +1229,8 @@ public sealed partial class SemanticWorkspace
                                 UnprovenFriendAssemblyProjects: requested
                                     .Where(name => _loaded.TryGetValue(name,
                                                        out LoadedProject? project) &&
-                                                   project.UnprovenFriendAssemblyAuthority)
+                                                   project.FriendAssemblies.IsUnproven(
+                                                       friendGrantingBuildFiles, requested))
                                     .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                                     .ToList(),
                                 FailedProjectCauses: failureCauses.Count > 0
@@ -1453,6 +1465,7 @@ public sealed partial class SemanticWorkspace
                 long parseStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 ParsedProject parsed;
                 CSharpCompilerProfile profile;
+                var friendAssemblies = new CSharpFriendAssemblies();
                 IReadOnlyList<string> resolvedPackageDlls;
                 long projectByteCount;
                 long packagesByteCount;
@@ -1502,6 +1515,10 @@ public sealed partial class SemanticWorkspace
                         CSharpCompilerInputEvaluator.Evaluate(projectBytes, plan.Row.Path,
                             plan.PublishedWorkspaceRoot, plan.DirectoryBuildProps,
                             plan.DirectoryBuildTargets, innerBuildFramework, cancellationToken));
+                    AddFriends(friendAssemblies, plan, plan.Row, projectBytes, cancellationToken);
+                    foreach (ProjectRow companion in plan.NamedRows
+                                 .Where(row => row.Path != plan.Row.Path))
+                        AddCompanionFriends(friendAssemblies, plan, companion, cancellationToken);
                     var packageDlls = new List<string>();
                     foreach (CSharpPackageReferenceSnapshot reference in
                              packageReferences)
@@ -1545,7 +1562,7 @@ public sealed partial class SemanticWorkspace
                     packagesByteCount * 2);
                 long estimate = EstimateProjectBytes(plan, parsed, projectByteCount,
                     packagesByteCount, sourceBounds, resolvedPackageDlls,
-                    profile.GlobalUsingsSource);
+                    [friendAssemblies.GeneratedSource, profile.GlobalUsingsSource]);
                 InputReservation reservation = _coldStartRuntime.Accounting.Reserve(estimate);
 
                 var metadataLeases = new List<MetadataReferenceLease>();
@@ -1578,16 +1595,20 @@ public sealed partial class SemanticWorkspace
                                 throw new InvalidOperationException(
                                     $"semantic source changed beyond its admitted bound: {relativePath}");
                             SourceText? text = null;
+                            bool mayNameFriends = false;
                             if (bytes is not null)
                             {
                                 using var stream = new MemoryStream(bytes, writable: false);
                                 text = SourceText.From(stream);
+                                mayNameFriends = CSharpFriendAssemblies.MayBeNamedIn(bytes,
+                                    text.Encoding);
                             }
                             sources[i] = new PreparedSource
                             {
                                 RelativePath = relativePath,
                                 FullPath = fullPath,
                                 Text = text,
+                                MayNameFriends = mayNameFriends,
                             };
                         }
                         finally
@@ -1664,12 +1685,6 @@ public sealed partial class SemanticWorkspace
                     }
                     long metadataTicks = System.Diagnostics.Stopwatch.GetTimestamp() - metadataStarted;
 
-                    bool unproven = parsed.InternalsVisibleTo is { Count: > 0 } &&
-                        (!parsed.InternalsVisibleToAuthorityComplete ||
-                         plan.HasDirectoryBuildAuthority);
-                    if (unproven)
-                        _log($"Semantic project-model boundary: imported friend-assembly authority is unproven for {plan.Name}.");
-
                     var resources = new ProjectResources(reservation, metadataLeases);
                     var preparedProject = new PreparedProject
                     {
@@ -1685,7 +1700,7 @@ public sealed partial class SemanticWorkspace
                                     !supersededFrameworkAssemblies.Contains(assembly.Name))
                                 .Select(assembly => assembly.Reference).ToArray(),
                         Resources = resources,
-                        UnprovenFriendAssemblyAuthority = unproven,
+                        FriendAssemblies = friendAssemblies,
                         ResolvedPackageDllCount = admittedPackageDlls.Count,
                         ParseTicks = parseTicks,
                         ReadTicks = readTicks,
@@ -1729,7 +1744,7 @@ public sealed partial class SemanticWorkspace
 
     private long EstimateProjectBytes(PlannedProject plan, ParsedProject parsed,
         long projectBytes, long packagesBytes, IReadOnlyList<long> sourceBounds,
-        IReadOnlyList<string> resolvedPackageDlls, string? globalUsings)
+        IReadOnlyList<string> resolvedPackageDlls, IEnumerable<string?> generatedSources)
     {
         long estimate = SaturatingAdd(PreparedProjectOverheadBytes,
             SaturatingAdd(projectBytes * 2, packagesBytes * 2));
@@ -1747,21 +1762,38 @@ public sealed partial class SemanticWorkspace
         }
         foreach (string dll in resolvedPackageDlls)
             estimate = SaturatingAdd(estimate, MetadataFileSize(dll));
-        if (parsed.InternalsVisibleTo is { Count: > 0 } friendAssemblies)
-        {
-            string generated = InternalsVisibleToSource(friendAssemblies);
-            estimate = SaturatingAdd(estimate,
-                SaturatingAdd((long)generated.Length * sizeof(char), PerDocumentOverheadBytes));
-        }
-        if (globalUsings is not null)
+        foreach (string generated in generatedSources.OfType<string>())
             estimate = SaturatingAdd(estimate, SaturatingAdd(
-                (long)globalUsings.Length * sizeof(char), PerDocumentOverheadBytes));
+                (long)generated.Length * sizeof(char), PerDocumentOverheadBytes));
         return Math.Max(PreparedProjectOverheadBytes, estimate);
     }
 
-    private static string InternalsVisibleToSource(IEnumerable<string> friendAssemblies) =>
-        string.Join('\n', friendAssemblies.Select(friend =>
-            $"[assembly: global::System.Runtime.CompilerServices.InternalsVisibleToAttribute({SyntaxFactory.Literal(friend).Text})]")) + '\n';
+    /// <summary>One compilation represents every project file with this name, so it needs the friends
+    /// of each of them.</summary>
+    private void AddCompanionFriends(CSharpFriendAssemblies friendAssemblies, PlannedProject plan,
+        ProjectRow companion, CancellationToken cancellationToken)
+    {
+        long bound = FileCaptureBound(companion.Path, 0, IndexBuilder.MaxStructuralFileBytes);
+        using InputReservation reservation = _coldStartRuntime.Accounting.Reserve(bound * 2);
+        AddFriends(friendAssemblies, plan, companion, GitInfo.ReadBoundedWorkspaceFile(_workspaceRoot,
+            companion.Path, (int)Math.Max(bound, 1)), cancellationToken);
+    }
+
+    private static void AddFriends(CSharpFriendAssemblies friendAssemblies, PlannedProject plan,
+        ProjectRow row, byte[]? projectBytes, CancellationToken cancellationToken)
+    {
+        // The plan has only the Directory.Build files that apply to its own project file.
+        CSharpDirectoryBuildDocument?[]? directoryBuild =
+            string.Equals(Path.GetDirectoryName(row.Path), Path.GetDirectoryName(plan.Row.Path),
+                WorkspacePaths.FileSystemPathComparison)
+                ? [plan.DirectoryBuildProps, plan.DirectoryBuildTargets]
+                : null;
+        friendAssemblies.AddProjectFile(projectBytes is null
+            ? CSharpDeclaredFriends.Unreadable
+            : CSharpCompilerInputEvaluator.EvaluateFriends(projectBytes, row.Path,
+                plan.PublishedWorkspaceRoot, directoryBuild?[0], directoryBuild?[1],
+                cancellationToken), directoryBuild);
+    }
 
     private long FileCaptureBound(string relativePath, long indexedSize, long maximumBytes)
     {

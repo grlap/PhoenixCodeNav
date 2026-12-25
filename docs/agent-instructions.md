@@ -87,9 +87,10 @@ ownership, dependencies, or likely tests.
   model, so a call can bind to another overload or be missing. `coverage.unprovenCompilerInputs`
   names one cause per project; for `framework_references_unavailable`, install the matching .NET SDK
   or restore the project, then restart Phoenix. `coverage.unprovenFriendAssemblyProjects` lists
-  projects whose `InternalsVisibleTo` grants are unproven. For projects on the .NET Framework
-  references (`frameworkRefsSource`), global usings that come from an import Phoenix does not read
-  are not reported, so confirm a surprising zero there with a text search.
+  projects that may have a friend assembly (`InternalsVisibleTo`) that Phoenix does not know, or that
+  have one only in some builds; uses of their internal members can be missing. For projects on the
+  .NET Framework references (`frameworkRefsSource`), global usings that come from an import Phoenix
+  does not read are not reported, so confirm a surprising zero there with a text search.
 - C# code can create a class or struct with `new(...)`, without its name. `references` for the type
   misses a project that does only that. Ask for the constructors that the type declares, too. This
   does not work for an implicit or a primary constructor.

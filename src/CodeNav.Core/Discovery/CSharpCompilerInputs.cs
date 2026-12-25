@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -63,6 +64,21 @@ internal sealed record CSharpCompilerInputs(
         Unknown, Unknown, Unknown, Unknown, [], [], [], false, true, [], false, false);
 }
 
+/// <summary>The assemblies to which the items of a project give access to internal members, by their
+/// simple names without keys.</summary>
+/// <param name="Names">The friends that every build has.</param>
+/// <param name="OfSomeBuilds">The friends that depend on the configuration or the target framework, that
+/// a target can take back, or that need a file which was not read.</param>
+/// <param name="Undecided">Whether the project can name an assembly that is not in one of the two
+/// lists, or one of the files could not be read.</param>
+/// <param name="WorkspaceImportsFollowed">False when an unread import may be a file of the workspace,
+/// not one of the build tools.</param>
+internal sealed record CSharpDeclaredFriends(ImmutableArray<string> Names,
+    ImmutableArray<string> OfSomeBuilds, bool Undecided, bool WorkspaceImportsFollowed)
+{
+    internal static readonly CSharpDeclaredFriends Unreadable = new([], [], true, false);
+}
+
 internal readonly record struct CSharpGlobalUsingOperation(CSharpGlobalUsing Using, bool Remove);
 
 /// <summary>A captured Directory.Build file. Null content means that the file applies to the project
@@ -88,6 +104,12 @@ internal sealed class CSharpCompilerInputEvaluator :
     private const string TargetFrameworksProperty = "TargetFrameworks";
     private const string UsingItem = "Using";
     private const string FrameworkReferenceItem = "FrameworkReference";
+    private const string FriendItem = "InternalsVisibleTo";
+    private const string AssemblyAttributeItem = "AssemblyAttribute";
+    private const string FriendAttribute = "System.Runtime.CompilerServices.InternalsVisibleTo";
+    private const string GenerateAttributes = "GenerateAssemblyInfo";
+    private const string GenerateFriendAttributes = "GenerateInternalsVisibleToAttributes";
+    private const string AssemblyName = "AssemblyName";
     private const string ImplicitUsings = "ImplicitUsings";
     private const string UseWpf = "UseWPF";
     private const string UseWindowsForms = "UseWindowsForms";
@@ -98,6 +120,21 @@ internal sealed class CSharpCompilerInputEvaluator :
         CSharpCompilerInputs.TargetFrameworkIdentifier, "TargetFrameworkVersion",
         "TargetPlatformIdentifier", "TargetPlatformVersion",
     ];
+
+    /// <summary>Properties whose value is a directory of the installed build tools.</summary>
+    private static readonly string[] ToolDirectoryProperties =
+    [
+        "MSBuildToolsPath", "MSBuildBinPath", "MSBuildExtensionsPath", "VSToolsPath",
+    ];
+
+    /// <summary>The item or the attribute, but not another name that ends with it.</summary>
+    private static readonly Regex FriendMention = new($@"\b{FriendItem}",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>The type of the attribute, or the attribute as source text.</summary>
+    private static readonly Regex WrittenFriend = new(
+        $@"{Regex.Escape(FriendAttribute)}|\b{FriendItem}(Attribute)?\s*\(",
+        RegexOptions.CultureInvariant);
 
     private static readonly BoundedMsBuildProperty Unestablished = new("", Complete: false);
 
@@ -110,6 +147,8 @@ internal sealed class CSharpCompilerInputEvaluator :
     private readonly CSharpDirectoryBuildDocument? _props;
     private readonly CSharpDirectoryBuildDocument? _targets;
     private readonly string? _innerBuildTargetFramework;
+    // Whether to leave open what another build of the same files can set differently.
+    private readonly bool _everyBuild;
     private readonly Dictionary<string, BoundedMsBuildProperty> _properties =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly BoundedMsBuildExpressionEvaluator _expressions;
@@ -117,6 +156,7 @@ internal sealed class CSharpCompilerInputEvaluator :
     private readonly HashSet<XElement> _undecidedChooses = [];
     private readonly List<(XElement Item, XElement Group, string Document,
         CSharpCompilerInputRole Role)> _items = [];
+    private readonly List<(XElement Item, string Document, bool Evaluated)> _friendItems = [];
     private readonly List<string> _sdks = [];
     private DeclaredFrameworks _singleTarget = new([], Complete: true, Decided: true);
     private DeclaredFrameworks _multipleTargets = new([], Complete: true, Decided: true);
@@ -125,10 +165,14 @@ internal sealed class CSharpCompilerInputEvaluator :
     private bool _usingsEstablished = true;
     private bool _usingItemsUndecided;
     private bool _frameworkReferencesEstablished = true;
+    private bool _friendAssembliesUndecided;
+    private bool _workspaceImportsFollowed = true;
+    private bool _attributesMayBeGenerated;
+    private bool _targetTakesFriendsBack;
 
     private CSharpCompilerInputEvaluator(string projectPath, string? workspaceRoot,
         CSharpDirectoryBuildDocument? props, CSharpDirectoryBuildDocument? targets,
-        string? innerBuildTargetFramework, CancellationToken cancellationToken)
+        string? innerBuildTargetFramework, bool everyBuild, CancellationToken cancellationToken)
         : base(cancellationToken, ProjectFileParser.MaxFSharpSemanticEvaluationDepth,
             ProjectFileParser.MaxFSharpSemanticImportDepth)
     {
@@ -136,10 +180,12 @@ internal sealed class CSharpCompilerInputEvaluator :
         _props = props;
         _targets = targets;
         _innerBuildTargetFramework = innerBuildTargetFramework;
+        _everyBuild = everyBuild;
         var pathContext = new BoundedMsBuildProjectContext(projectPath, workspaceRoot);
         pathContext.SeedProperties(_properties);
         _properties[HostSystem] =
-            new(System.OperatingSystem.IsWindows() ? "Windows_NT" : "Unix", Complete: true);
+            new(System.OperatingSystem.IsWindows() ? "Windows_NT" : "Unix", Complete: !everyBuild);
+        if (everyBuild) _undecidedProperties.Add(HostSystem);
         // Each inner build of a multi-target project receives TargetFramework as a global property,
         // which is visible in Directory.Build.props and which no project assignment can replace.
         if (innerBuildTargetFramework is not null)
@@ -160,22 +206,45 @@ internal sealed class CSharpCompilerInputEvaluator :
         CSharpDirectoryBuildDocument? targets, string? innerBuildTargetFramework = null,
         CancellationToken cancellationToken = default)
     {
-        XElement? project;
-        try { project = ProjectFileParser.LoadSnapshotXml(projectBytes).Root; }
-        catch (Exception ex) when (ex is XmlException or InvalidDataException) { project = null; }
-        return project is null
-            ? CSharpCompilerInputs.Unreadable
-            : new CSharpCompilerInputEvaluator(projectPath, workspaceRoot, props, targets,
-                innerBuildTargetFramework, cancellationToken).Evaluate(project);
+        if (LoadProject(projectBytes) is not { } project) return CSharpCompilerInputs.Unreadable;
+        var evaluator = new CSharpCompilerInputEvaluator(projectPath, workspaceRoot, props, targets,
+            innerBuildTargetFramework, everyBuild: false, cancellationToken);
+        evaluator.ProcessFiles(project);
+        return evaluator.Inputs();
     }
 
-    private CSharpCompilerInputs Evaluate(XElement project)
+    internal static CSharpDeclaredFriends EvaluateFriends(byte[] projectBytes, string projectPath,
+        string? workspaceRoot, CSharpDirectoryBuildDocument? props,
+        CSharpDirectoryBuildDocument? targets, CancellationToken cancellationToken = default)
+    {
+        if (LoadProject(projectBytes) is not { } project) return CSharpDeclaredFriends.Unreadable;
+        var evaluator = new CSharpCompilerInputEvaluator(projectPath, workspaceRoot, props, targets,
+            innerBuildTargetFramework: null, everyBuild: true, cancellationToken);
+        evaluator.FindOtherFriends(project);
+        evaluator.ProcessFiles(project);
+        return evaluator.Friends();
+    }
+
+    private static XElement? LoadProject(byte[] projectBytes)
+    {
+        try { return ProjectFileParser.LoadSnapshotXml(projectBytes).Root; }
+        catch (Exception ex) when (ex is XmlException or InvalidDataException) { return null; }
+    }
+
+    private void ProcessFiles(XElement project)
     {
         AddSdks(project.Attribute("Sdk")?.Value);
         ProcessDirectoryBuild(_props, CSharpCompilerInputRole.DirectoryBuildProps);
+        // The SDK sets this default after Directory.Build.props and before the project.
+        if (Declared(AssemblyName).Value.Length == 0 && !_undecidedProperties.Contains(AssemblyName))
+            _properties[AssemblyName] = new(Path.GetFileNameWithoutExtension(_projectPath),
+                _absentPropertiesEstablished);
         ProcessEvaluationContainer(project, _projectPath, CSharpCompilerInputRole.Project, 0);
         ProcessDirectoryBuild(_targets, CSharpCompilerInputRole.DirectoryBuildTargets);
+    }
 
+    private CSharpCompilerInputs Inputs()
+    {
         var beforeSdk = ImmutableArray.CreateBuilder<CSharpGlobalUsingOperation>();
         var afterSdk = ImmutableArray.CreateBuilder<CSharpGlobalUsingOperation>();
         var frameworkReferences = ImmutableArray.CreateBuilder<string>();
@@ -278,6 +347,7 @@ internal sealed class CSharpCompilerInputEvaluator :
                 ? name
                 : null;
             string? condition = property.Attribute("Condition")?.Value;
+            bool isDefault = false;
             if (!string.IsNullOrWhiteSpace(condition))
             {
                 string? conditionSelf = unsetSelf is not null &&
@@ -289,11 +359,14 @@ internal sealed class CSharpCompilerInputEvaluator :
                     continue;
                 }
                 if (!assign) continue;
+                isDefault = conditionSelf is not null;
             }
             AssignTargetFrameworks(property, documentPath, decided: true);
+            // The caller of another build can replace a default, but nobody renames an assembly so.
+            bool replaceable = _everyBuild && isDefault && !IsNamed(property, AssemblyName);
             Assign(name, _expressions.TryExpandPropertyValue(property.Value.Trim(),
                 documentPath, unsetSelf, out BoundedMsBuildProperty value, out _)
-                ? value
+                ? value with { Complete = value.Complete && !replaceable }
                 : Unestablished);
         }
     }
@@ -304,6 +377,7 @@ internal sealed class CSharpCompilerInputEvaluator :
         foreach (XElement item in group.Elements())
             if (IsNamed(item, UsingItem) || IsNamed(item, FrameworkReferenceItem))
                 _items.Add((item, group, documentPath, role));
+        AddFriendItems(group, documentPath, evaluated: true);
     }
 
     protected override void ProcessImportElement(XElement import, string documentPath,
@@ -315,7 +389,7 @@ internal sealed class CSharpCompilerInputEvaluator :
             import.Attribute("Sdk")?.Value is { } sdk)
             AddSdks(sdk);
         else
-            MarkEverythingUnestablished();
+            MarkImportUnread(import);
     }
 
     protected override void ProcessOtherElement(XElement element, string documentPath,
@@ -324,7 +398,11 @@ internal sealed class CSharpCompilerInputEvaluator :
         if (IsNamed(element, "Sdk"))
             AddSdks(element.Attribute("Name")?.Value);
         else if (IsNamed(element, "Target"))
-            MarkUnestablished(element, documentPath: null); // Runs after evaluation.
+        {
+            // Runs after evaluation.
+            MarkUnestablished(element, documentPath: null);
+            _attributesMayBeGenerated = true;
+        }
     }
 
     protected override bool TryReserveImportOccurrence() => true;
@@ -341,11 +419,17 @@ internal sealed class CSharpCompilerInputEvaluator :
         catch (Exception ex) when (ex is XmlException or InvalidDataException) { }
         if (root is not null) return true;
         _usingItemsUndecided = true;
+        _friendAssembliesUndecided = true;
         MarkEverythingUnestablished();
         return false;
     }
 
-    protected override bool ValidateImportedRoot(XElement root) => true;
+    protected override bool ValidateImportedRoot(XElement root)
+    {
+        if (_everyBuild) FindOtherFriends(root);
+        return true;
+    }
+
     protected override bool CaptureChooseState(XElement choose) => false;
     protected override void OnChooseSkipped(XElement choose, bool state) { }
     protected override void OnChooseCompleted(XElement choose, bool state) { }
@@ -462,6 +546,202 @@ internal sealed class CSharpCompilerInputEvaluator :
         _expressions.TryExpandProperties(authored, documentPath, null, out expanded,
             out bool complete, out _) && complete;
 
+    /// <summary>Collects the items that can name a friend assembly.</summary>
+    /// <param name="evaluated">False for items that the build may add or not, because their branch is
+    /// undecided.</param>
+    private void AddFriendItems(XElement container, string documentPath, bool evaluated)
+    {
+        foreach (XElement item in container.Descendants())
+            if (IsNamed(item, FriendItem) || IsNamed(item, AssemblyAttributeItem))
+                _friendItems.Add((item, documentPath, evaluated));
+    }
+
+    /// <summary>Notes what the evaluation of the two items does not show: friends that a file names in
+    /// another way, and what a target adds or takes back when the evaluation is done.</summary>
+    private void FindOtherFriends(XElement root)
+    {
+        foreach (XElement child in root.Elements())
+        {
+            bool isTarget = IsNamed(child, "Target");
+            foreach (XElement element in child.DescendantsAndSelf())
+            {
+                CheckEvaluationCancellation();
+                if (isTarget)
+                    FindFriendsOfTarget(element);
+                else if (!IsNamed(element, AssemblyAttributeItem))
+                    _friendAssembliesUndecided |= WrittenFriend.IsMatch(OwnText(element));
+            }
+        }
+    }
+
+    private void FindFriendsOfTarget(XElement element)
+    {
+        string? include = element.Attribute("Include")?.Value;
+        string? remove = element.Attribute("Remove")?.Value;
+        if (IsNamed(element, AssemblyAttributeItem))
+        {
+            // Without a list, the element changes every item, which can give it another parameter.
+            string items = include ?? remove ?? element.Attribute("Update")?.Value ?? "*";
+            if (!MayNameFriendAttribute(items)) return;
+            _friendAssembliesUndecided |= remove is null;
+            _targetTakesFriendsBack |= include is null;
+        }
+        else if (IsNamed(element, FriendItem))
+        {
+            // Without one of the two, the element only changes a key.
+            _friendAssembliesUndecided |= include is not null;
+            _targetTakesFriendsBack |= remove is not null;
+        }
+        else
+        {
+            // A task can assign an item or a property, too.
+            bool isOutput = IsNamed(element, "Output");
+            string? property = isOutput
+                ? element.Attribute("PropertyName")?.Value
+                : element.Name.LocalName;
+            _friendAssembliesUndecided |= FriendMention.IsMatch(OwnText(element)) ||
+                isOutput && AssemblyAttributeItem.Equals(element.Attribute("ItemName")?.Value,
+                    StringComparison.OrdinalIgnoreCase);
+            _targetTakesFriendsBack |=
+                GenerateAttributes.Equals(property, StringComparison.OrdinalIgnoreCase) ||
+                GenerateFriendAttributes.Equals(property, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private static bool MayNameFriendAttribute(string items) =>
+        items.AsSpan().ContainsAny('(', '*', '?') || FriendMention.IsMatch(items);
+
+    private static string OwnText(XElement element) => string.Join('\n',
+        element.Attributes().Select(attribute => attribute.Value)
+            .Concat(element.Nodes().OfType<XText>().Select(text => text.Value)));
+
+    /// <summary>The friends that the project names, apart for every build and for some of them.</summary>
+    private CSharpDeclaredFriends Friends()
+    {
+        // The SDK turns the items into attributes. Without it, a target or an unread file can do it.
+        bool? generated = _sdks.Count > 0 ? IsLeftOn(GenerateAttributes) : false;
+        bool? friendItemsGenerated = generated & IsLeftOn(GenerateFriendAttributes);
+        var grants = new List<(bool IsAttribute, string Item, string Friend, bool EveryBuild)>();
+        foreach (var (item, document, evaluated) in _friendItems)
+        {
+            CheckEvaluationCancellation();
+            bool groupDecided = TryDecide(item.Parent!, document, out bool groupApplies);
+            bool itemDecided = TryDecide(item, document, out bool itemApplies);
+            if (groupDecided && !groupApplies || itemDecided && !itemApplies) continue;
+            bool everyBuildHasIt = evaluated && groupDecided && itemDecided;
+            bool isAttribute = IsNamed(item, AssemblyAttributeItem);
+            bool? itemGenerated = isAttribute ? generated : friendItemsGenerated;
+            if (itemGenerated == false && !_attributesMayBeGenerated) continue;
+
+            // An update can give an attribute another parameter.
+            string? update = isAttribute ? item.Attribute("Update")?.Value : null;
+            _friendAssembliesUndecided |= update is not null && MayNameFriendAttribute(update);
+            if ((item.Attribute("Remove")?.Value ?? update) is { } changed)
+            {
+                for (int i = grants.Count - 1; i >= 0; i--)
+                {
+                    var grant = grants[i];
+                    bool? removed = grant.IsAttribute != isAttribute
+                        ? false
+                        : ListContains(changed, document, grant.Item);
+                    if (removed == true && everyBuildHasIt && update is null) grants.RemoveAt(i);
+                    else if (removed != false) grants[i] = grant with { EveryBuild = false };
+                }
+                continue;
+            }
+            if (item.Attribute("Include")?.Value is not { } include) continue;
+            string exclude = item.Attribute("Exclude")?.Value ?? "";
+            foreach (var (identity, name, everyBuild) in ItemNames(include, document))
+            {
+                bool? excluded = ListContains(exclude, document, identity);
+                if (excluded == true) continue;
+                bool certain = everyBuildHasIt && itemGenerated == true && everyBuild &&
+                    excluded == false;
+                if (!isAttribute)
+                    grants.Add((isAttribute, identity, name, certain));
+                else if (name is FriendAttribute or FriendAttribute + "Attribute")
+                    grants.AddRange(AttributeFriends(item, document).Select(friend =>
+                        (isAttribute, identity, friend.Name, certain && friend.EveryBuild)));
+            }
+        }
+        var names = grants.Where(grant => grant.EveryBuild && !_targetTakesFriendsBack).Select(grant => grant.Friend)
+            .ToImmutableSortedSet(StringComparer.OrdinalIgnoreCase);
+        return new([.. names],
+            [.. grants.Select(grant => grant.Friend)
+                .ToImmutableSortedSet(StringComparer.OrdinalIgnoreCase).Except(names)],
+            _friendAssembliesUndecided || HasEvaluationError, _workspaceImportsFollowed);
+
+        // Null when it depends on the build. An unread import is not expected to change it.
+        bool? IsLeftOn(string property) => Declared(property) is { Undecided: false } value
+            ? value.Value.Length == 0 || value.IsTrue
+            : null;
+    }
+
+    private IEnumerable<(string Name, bool EveryBuild)> AttributeFriends(XElement attribute,
+        string documentPath)
+    {
+        XElement[] parameters =
+            [.. attribute.Elements().Where(child => IsNamed(child, "_Parameter1"))];
+        // Without a decided parameter, another item or another build names the friend.
+        bool decided = parameters.Length > 0 && parameters[^1].Attribute("Condition") is null;
+        _friendAssembliesUndecided |= !decided;
+        return parameters.Length == 0 ? []
+            : ItemNames(parameters[^1].Value, documentPath)
+                .Select(friend => (friend.Name, decided && friend.EveryBuild));
+    }
+
+    /// <summary>Whether a list in a Remove or an Exclude contains the item. Null when the answer
+    /// depends on a value that is not known.</summary>
+    private bool? ListContains(string authored, string documentPath, string identity)
+    {
+        if (!TryExpand(authored, documentPath, out string expanded) ||
+            expanded.AsSpan().ContainsAny('*', '?')) return null;
+        string[] items = expanded.Split(';', StringSplitOptions.TrimEntries);
+        if (!identity.EndsWith(','))
+            return items.Contains(identity, StringComparer.OrdinalIgnoreCase);
+        return items.Any(item => item.StartsWith(identity, StringComparison.OrdinalIgnoreCase))
+            ? null
+            : false;
+    }
+
+    /// <summary>The items in a list. The name ends before a comma: a key does not matter, because
+    /// Phoenix compiles every project without one. The identity contains the key, or only the comma
+    /// when the key is not known.</summary>
+    private List<(string Identity, string Name, bool EveryBuild)> ItemNames(string authored,
+        string documentPath)
+    {
+        var names = new List<(string, string, bool)>();
+        foreach (string entry in authored.Split(';',
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (TryExpand(entry, documentPath, out string expanded))
+            {
+                AddNames(expanded, everyBuild: true);
+                continue;
+            }
+            int comma = entry.IndexOf(',');
+            string start = comma < 0 ? entry : entry[..comma];
+            bool expands = _expressions.TryExpandProperties(start, documentPath, null,
+                out expanded, out bool established, out _);
+            IReadOnlyCollection<string> properties = established ? []
+                : [.. BoundedMsBuildExpressionEvaluator.ReferencedPropertyNames(start)];
+            expands &= established ||
+                properties.Count > 0 && properties.All(name => Declared(name).Value.Length > 0);
+            // An unread import can replace the value; until then, the text is what the project asks for.
+            bool everyBuild = expands && !properties.Any(_undecidedProperties.Contains);
+            _friendAssembliesUndecided |= !everyBuild;
+            if (expands) AddNames(comma < 0 ? expanded : expanded + ",", everyBuild);
+        }
+        return names;
+
+        void AddNames(string list, bool everyBuild)
+        {
+            foreach (string identity in list.Split(';', StringSplitOptions.TrimEntries))
+                if (identity.Split(',')[0].Trim() is { Length: > 0 } name)
+                    names.Add((identity, name, everyBuild));
+        }
+    }
+
     private void AddSdks(string? names)
     {
         foreach (string name in (names ?? "").Split(';',
@@ -473,11 +753,12 @@ internal sealed class CSharpCompilerInputEvaluator :
     /// are not something the project can be evaluated for.</param>
     private void MarkUnestablished(XElement undecided, string? documentPath)
     {
+        if (documentPath is not null) AddFriendItems(undecided, documentPath, evaluated: false);
         foreach (XElement element in undecided.DescendantsAndSelf())
         {
             if (IsNamed(element, "Import"))
             {
-                MarkEverythingUnestablished();
+                MarkImportUnread(element);
             }
             else if (element.Parent is { } parent && IsNamed(parent, "PropertyGroup"))
             {
@@ -491,6 +772,17 @@ internal sealed class CSharpCompilerInputEvaluator :
                 MarkItemUnestablished(IsNamed(element, UsingItem));
             }
         }
+    }
+
+    private void MarkImportUnread(XElement import)
+    {
+        string path = import.Attribute("Project")?.Value.Trim() ?? "";
+        bool sdk = import.Attribute("Sdk") is not null;
+        bool workspaceFile = !sdk && !ToolDirectoryProperties.Any(property =>
+            path.StartsWith($"$({property}", StringComparison.OrdinalIgnoreCase));
+        _workspaceImportsFollowed &= !workspaceFile;
+        _attributesMayBeGenerated |= workspaceFile || sdk;
+        MarkEverythingUnestablished();
     }
 
     private void MarkEverythingUnestablished()

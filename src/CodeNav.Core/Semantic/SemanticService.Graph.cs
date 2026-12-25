@@ -416,15 +416,10 @@ public sealed partial class SemanticService
                 return (null, null, null, why);
             }
 
-            var baseSymbols = new List<INamedTypeSymbol>();
             var baseTypes = new List<SemanticDeclaration>();
             for (var b = type.BaseType; b is not null && b.SpecialType != SpecialType.System_Object; b = b.BaseType)
-            {
-                baseSymbols.Add(b);
                 baseTypes.Add(Describe(b));
-            }
-            var interfaceSymbols = type.AllInterfaces.ToList();
-            var interfaces = interfaceSymbols.Select(i => Describe((ISymbol)i)).ToList();
+            var interfaces = type.AllInterfaces.Select(i => Describe((ISymbol)i)).ToList();
 
             var down = new List<SemanticDeclaration>();
             // jj1q: closure-verified downward direction — same walk as implementations (the
@@ -468,13 +463,15 @@ public sealed partial class SemanticService
             }
 
             // Review r2: materialize BEFORE the emit — see DefinitionAsync.
-            string accessingAssembly = type.ContainingAssembly?.Name ?? owningProject;
-            bool projectModelUnproven =
-                CompilerInputsUnproven(type, potentialAccessingProjects, coverage) ||
-                baseSymbols.Cast<ISymbol>().Concat(interfaceSymbols).Any(baseOrInterface =>
-                    FriendAssemblyAuthorityUnproven(baseOrInterface, [accessingAssembly], coverage)) ||
-                FriendAssemblyAuthorityUnproven(type,
-                    down.Select(candidate => candidate.Assembly ?? ""), coverage);
+            string[] deniedBases = ProjectsWithAnInaccessibleBase(type);
+            if (deniedBases.Length > 0)
+                coverage = coverage with
+                {
+                    UnprovenFriendAssemblyProjects = (coverage.UnprovenFriendAssemblyProjects ?? [])
+                        .Union(deniedBases, StringComparer.OrdinalIgnoreCase).ToList(),
+                };
+            bool projectModelUnproven = deniedBases.Length > 0 ||
+                IsProjectModelUnproven(type, potentialAccessingProjects, coverage);
             var payload = new SemanticTypeHierarchy(
                 Describe(type), baseTypes, interfaces, down, projectModelUnproven);
             bool unsupportedLanguageSkipped = coverage.SkippedProjects.Count > 0;
