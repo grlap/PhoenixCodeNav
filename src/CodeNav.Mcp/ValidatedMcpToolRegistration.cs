@@ -12,7 +12,8 @@ namespace CodeNav.Mcp;
 /// Registers the attributed navigation tools through one validation boundary. The MCP SDK keeps
 /// non-nullable parameters in each tool's required JSON-schema list, but a missing or mistyped
 /// value otherwise fails during SDK binding and is reduced to an opaque host error. This wrapper
-/// preserves those schemas and returns a field-addressable tool error before binding begins.
+/// preserves those schemas and returns a field-addressable tool error before binding begins. It also
+/// keeps an answer within the response budget when a tool repeats a long argument in it.
 /// </summary>
 internal static class ValidatedMcpToolRegistration
 {
@@ -78,14 +79,23 @@ internal sealed class ValidatingMcpServerTool : DelegatingMcpServerTool
         _requiredFields = ReadRequiredFields(innerTool.ProtocolTool.InputSchema);
     }
 
-    public override ValueTask<CallToolResult> InvokeAsync(
+    public override async ValueTask<CallToolResult> InvokeAsync(
         RequestContext<CallToolRequestParams> request,
         CancellationToken cancellationToken = default)
     {
-        ArgumentValidationIssue? issue = Validate(request.Params?.Arguments);
-        return issue is null
-            ? base.InvokeAsync(request, cancellationToken)
-            : ValueTask.FromResult(BadRequest(issue));
+        IDictionary<string, JsonElement>? arguments = request.Params?.Arguments;
+        if (Validate(arguments) is { } issue) return BadRequest(issue);
+        CallToolResult result = await base.InvokeAsync(request, cancellationToken);
+        IEnumerable<string> texts = (arguments?.Values ?? [])
+            .Where(argument => argument.ValueKind == JsonValueKind.String)
+            .Select(argument => argument.GetString()!)
+            // A tool repeats a list as comma-separated text, however it was sent.
+            .SelectMany(argument => NavigationTools.TryParseStringList(argument, "", out List<string>? items, out _)
+                ? [argument, string.Join(',', items ?? [])]
+                : new[] { argument });
+        foreach (TextContentBlock block in result.Content.OfType<TextContentBlock>())
+            block.Text = Json.WithBoundedArguments(block.Text, texts);
+        return result;
     }
 
     internal ArgumentValidationIssue? Validate(

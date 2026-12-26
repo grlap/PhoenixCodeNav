@@ -880,7 +880,7 @@ public sealed class CSharpDeclarationLookupTests
             ("Lib/A.cs", $"namespace Lib;\n{many}"),
             ("Lib/Z.cs", "namespace Zeta;\npublic class Last { public void Close() { } }"),
             ("Lib/U.cs", "namespace Ångström;\npublic class Ärzte { public void Close() { } }"),
-            ("Lib/G.cs", "public class Global { }"),
+            ("Lib/G.cs", "public class Global { public void Open() { } }"),
         ], tools =>
         {
             string documentationId = $"M:{type}.Close";
@@ -902,8 +902,15 @@ public sealed class CSharpDeclarationLookupTests
                 Assert.Equal(path, Assert.Single(JsonDocument.Parse(answer).RootElement
                     .GetProperty("declarations").EnumerateArray()).GetProperty("path").GetString());
             }
-            Assert.Equal("Lib/G.cs", JsonDocument.Parse(tools.Impact(name: "Global", container: ""))
-                .RootElement.GetProperty("declaration").GetProperty("path").GetString());
+            // A top-level type has no containing type, and a type can have no namespace.
+            foreach ((string name, string of, string file) in new[]
+                     {
+                         ("Global", "", "Lib/G.cs"), ("Open", "Global", "Lib/G.cs"), ("Last", "Zeta", "Lib/Z.cs"),
+                     })
+            {
+                Assert.Equal(file, JsonDocument.Parse(tools.Impact(name: name, container: of))
+                    .RootElement.GetProperty("declaration").GetProperty("path").GetString());
+            }
         });
     }
 

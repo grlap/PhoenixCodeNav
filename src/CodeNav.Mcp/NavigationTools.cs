@@ -783,7 +783,8 @@ public sealed partial class NavigationTools
                 }
                 return true;
             }
-            catch (JsonException)
+            // An escaped half of a surrogate pair is valid JSON, but it has no text.
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
                 detail = $"{field} starts like a JSON array but is not a valid JSON array of strings.";
                 return false;
@@ -1629,7 +1630,7 @@ public sealed partial class NavigationTools
                         return false;
                 }
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
                 detail = "paths starts like a JSON array but is not a valid JSON array of strings.";
                 return false;

@@ -248,12 +248,8 @@ public sealed partial class NavigationTools
             var unknown = kindSet.Where(k => !SemanticReferenceKinds.All.Contains(k, StringComparer.OrdinalIgnoreCase)).ToList();
             if (unknown.Count > 0)
             {
-                return Json.Serialize(new
-                {
-                    error = "bad_request",
-                    detail = $"Unknown usageKinds value(s): {string.Join(", ", unknown)}. Valid: {string.Join(", ", SemanticReferenceKinds.All)}.",
-                    meta = Meta.From(_manager.Health(), "indexed", "semantic"),
-                });
+                return InvalidValue("usageKinds", string.Join(", ", unknown), [.. SemanticReferenceKinds.All],
+                    "semantic");
             }
         }
         if (mode is "auto" or "semantic" && !hasPathFilter)

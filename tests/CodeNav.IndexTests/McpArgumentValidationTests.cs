@@ -192,6 +192,141 @@ public sealed class McpArgumentValidationTests
         }
     }
 
+    [Fact]
+    public void RepeatedArgumentsAreCutOnlyAsFarAsTheBudgetNeeds()
+    {
+        string name = string.Concat(Enumerable.Repeat("Größe<\"a\">", 6_000));
+        string path = $" {name}\\b ";
+        string cut = Json.WithBoundedArguments(
+            Json.Serialize(new { name, path = CodeNav.Core.WorkspacePaths.Normalize(path.Trim()), kind = "class" }),
+            [name, path, "class"]);
+
+        Assert.InRange(Json.Utf8Bytes(cut), Json.HardBudgetBytes - 64, Json.HardBudgetBytes);
+        JsonElement answer = JsonDocument.Parse(cut).RootElement;
+        Assert.True(answer.GetProperty("argumentsTruncated").GetBoolean());
+        Assert.Equal("class", answer.GetProperty("kind").GetString());
+        foreach (string property in new[] { "name", "path" })
+        {
+            string value = answer.GetProperty(property).GetString()!;
+            Assert.NotEmpty(value);
+            Assert.StartsWith(value, name, StringComparison.Ordinal);
+        }
+
+        string once = new('é', Json.HardBudgetBytes / 2);
+        Assert.InRange(Json.Utf8Bytes(Json.WithBoundedArguments(Json.Serialize(new { once }), [once])),
+            Json.HardBudgetBytes - 64, Json.HardBudgetBytes);
+
+        // The declaration comes from the index, whoever named it.
+        string declared = new('N', 22_000);
+        JsonElement impact = JsonDocument.Parse(Json.WithBoundedArguments(Json.Serialize(new
+        {
+            name = declared,
+            declaration = new { name = declared, signature = $"class {declared}" },
+        }), [declared])).RootElement;
+        Assert.True(impact.GetProperty("argumentsTruncated").GetBoolean());
+        Assert.True(impact.GetProperty("name").GetString()!.Length < declared.Length);
+        Assert.Equal(declared, impact.GetProperty("declaration").GetProperty("name").GetString());
+        Assert.Equal($"class {declared}", impact.GetProperty("declaration").GetProperty("signature").GetString());
+
+        string[] unchanged =
+        [
+            Json.Serialize(new { name = name[..2_000] }),
+            Json.Serialize(new { id = name, responseBudget = new { exceeded = true } }),
+            Json.Serialize(new { other = new string('x', Json.HardBudgetBytes) }),
+        ];
+        foreach (string json in unchanged)
+            Assert.Equal(json, Json.WithBoundedArguments(json, [name, name[..2_000]]));
+    }
+
+    [Fact]
+    public async Task NoToolAnswerPassesTheBudgetBecauseItRepeatsAnArgument()
+    {
+        string root = Directory.CreateTempSubdirectory("Phoenix MCP long arguments ").FullName;
+        bool testSucceeded = false;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "App"));
+            File.WriteAllText(Path.Combine(root, "App", "App.csproj"),
+                """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+            File.WriteAllText(Path.Combine(root, "App", "Worker.cs"),
+                "namespace App;\npublic class Worker { public void Run() { } }");
+            string executable = FindMcpExecutable();
+            var transport = new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Phoenix long arguments",
+                Command = executable,
+                WorkingDirectory = Path.GetDirectoryName(executable)!,
+                Arguments = ["--workspace-root", root, "--standalone"],
+            });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            await using McpClient client = await McpClient.CreateAsync(transport, cancellationToken: timeout.Token);
+            JsonElement capabilities = await Call("server_capabilities", []);
+            while (capabilities.GetProperty("index").GetProperty("state").GetString() != "ready")
+            {
+                await Task.Delay(100, timeout.Token);
+                capabilities = await Call("server_capabilities", []);
+            }
+
+            var tooLong = new List<string>();
+            string[] longValues =
+            [
+                new string('x', 34_000), new string('(', 65_536),
+                " " + string.Concat(Enumerable.Repeat(@"a\", 40_000)) + "b ",
+                $"[\"{new string('k', 65_000)}\"]", string.Join(',', Enumerable.Range(10_000, 11_000)),
+            ];
+            foreach (McpClientTool tool in await client.ListToolsAsync(cancellationToken: timeout.Token))
+            {
+                JsonElement properties = tool.JsonSchema.GetProperty("properties");
+                Dictionary<string, object?> required = tool.JsonSchema.TryGetProperty("required", out JsonElement names)
+                    ? names.EnumerateArray().Select(name => name.GetString()!)
+                        .ToDictionary(name => name, name => ValidValue(properties.GetProperty(name)))
+                    : [];
+                // Without a hit, the answer repeats the filters.
+                if (tool.Name == "search_symbol") required["query"] = "Missing";
+                // Without a symbol, these tools do not look at their other arguments.
+                if (properties.TryGetProperty("name", out _)) required["name"] = "Worker";
+                if (tool.Name == "source_context") (required["path"], required["spans"]) = ("App/Worker.cs", "1");
+                foreach (JsonProperty parameter in properties.EnumerateObject()
+                             .Where(property => SchemaType(property.Value) == "string"))
+                    foreach (string value in longValues)
+                    {
+                        var arguments = new Dictionary<string, object?>(required) { [parameter.Name] = value };
+                        // Another selector beside one of these is refused before the answer repeats it.
+                        if (parameter.Name is "symbolId" or "documentationCommentId")
+                            foreach (string selector in new[] { "name", "path", "spans" }) arguments.Remove(selector);
+                        CallToolResult result = await client.CallToolAsync(tool.Name, arguments,
+                            cancellationToken: timeout.Token);
+                        int bytes = Json.Utf8Bytes(Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text);
+                        if (bytes > Json.HardBudgetBytes) tooLong.Add($"{tool.Name} {parameter.Name} {value[..3]}: {bytes}");
+                    }
+            }
+            Assert.True(tooLong.Count == 0, string.Join("\n", tooLong));
+            // This looks like a list, but the first character of its item is only half of one.
+            JsonElement half = await Call("refresh_index",
+                new() { ["force"] = $"[\"\\uD800{new string('x', 65_536)}\"]" });
+            Assert.Equal("bad_request", half.GetProperty("error").GetString());
+            Assert.True(half.GetProperty("argumentsTruncated").GetBoolean());
+            Assert.Equal("bad_request", (await Call("search_symbol",
+                new() { ["query"] = "Worker", ["kinds"] = @"[""\uD800""]" })).GetProperty("error").GetString());
+            Assert.Equal("bad_request", (await Call("batch_outline",
+                new() { ["paths"] = @"[""\uD800""]" })).GetProperty("error").GetString());
+
+            using Process process = Process.GetProcessById(
+                capabilities.GetProperty("runtime").GetProperty("processId").GetInt32());
+            await client.DisposeAsync();
+            await client.Completion.WaitAsync(TimeSpan.FromSeconds(10));
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            testSucceeded = true;
+
+            async Task<JsonElement> Call(string tool, Dictionary<string, object?> arguments) => ParseContent(
+                await client.CallToolAsync(tool, arguments, cancellationToken: timeout.Token));
+        }
+        finally
+        {
+            ExternalProcessWorkspaceCleanup.DeleteAfterSuccess(testSucceeded, root);
+        }
+    }
+
     private static object? ValidValue(JsonElement schema)
     {
         return SchemaType(schema) switch

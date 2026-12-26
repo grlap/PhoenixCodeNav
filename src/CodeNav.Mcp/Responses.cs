@@ -130,6 +130,59 @@ internal static class Json
         return bestJson;
     }
 
+    /// <summary>Cuts the arguments of the caller that an answer repeats, when the answer passes the
+    /// budget with them, and says so in argumentsTruncated. An answer that passes the budget on
+    /// purpose, to carry a complete identity, stays as it is.</summary>
+    public static string WithBoundedArguments(string json, IEnumerable<string> arguments)
+    {
+        if (Utf8Bytes(json) <= HardBudgetBytes || JsonNode.Parse(json) is not JsonObject root ||
+            root.ContainsKey("responseBudget")) return json;
+        // A tool can trim an argument or use the separators of the index in it. The longest comes
+        // first, because one can contain another.
+        string[] repeated = [.. arguments
+            .SelectMany(argument => new[] { argument, argument.Trim() })
+            .SelectMany(argument => new[] { argument, CodeNav.Core.WorkspacePaths.Normalize(argument) })
+            .Distinct(StringComparer.Ordinal)
+            .OrderByDescending(argument => argument.Length)];
+        // Answers repeat arguments here. The same text in a declaration comes from the index.
+        JsonObject?[] places =
+            [root, root["appliedFilters"] as JsonObject, root["zeroResult"]?["effectiveScope"] as JsonObject];
+        (JsonObject Place, string Name, string Text)[] echoes = [.. places.OfType<JsonObject>()
+            .SelectMany(place => place
+                .Where(property => property.Value?.GetValueKind() == JsonValueKind.String)
+                .Select(property => (place, property.Key, property.Value!.GetValue<string>())))];
+        root["argumentsTruncated"] = true;
+        string? best = null;
+        // Shorter arguments are ordinary values that the answer can contain for another reason.
+        int low = 256;
+        int high = repeated.Select(Utf8Bytes).DefaultIfEmpty().Max();
+        while (low <= high)
+        {
+            int limit = low + ((high - low) / 2);
+            foreach ((JsonObject place, string name, string text) in echoes)
+            {
+                string cut = text;
+                foreach (string argument in repeated)
+                {
+                    string start = Utf8Prefix(argument, limit, out bool truncated);
+                    if (truncated) cut = cut.Replace(argument, start, StringComparison.Ordinal);
+                }
+                place[name] = cut;
+            }
+            string bounded = Serialize(root);
+            if (Utf8Bytes(bounded) <= HardBudgetBytes)
+            {
+                best = bounded;
+                low = limit + 1;
+            }
+            else
+            {
+                high = limit - 1;
+            }
+        }
+        return best ?? json;
+    }
+
     /// <summary>Hard-bounds the capability envelope while retaining every feature id. Longest
     /// non-review summaries are removed first, deterministically; review summaries are retained
     /// preferentially because they are the deploy-verification surface for the safety contract.

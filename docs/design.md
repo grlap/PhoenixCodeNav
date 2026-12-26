@@ -2035,7 +2035,10 @@ the same committed index and semantic model identity.
   shrink (precise-first) and set `truncated: true`. Optional semantic declaration sites are removed
   with truthful counts and `semantic.declaration_sites_budget` before the single indivisible
   compiler-identity exception is considered; that identity remains
-  complete and reports its measured overage in `responseBudget`.
+  complete and reports its measured overage in `responseBudget`. Where the call returns, an argument
+  of the caller that an answer repeats is cut when the answer would pass the budget with it, and the
+  answer has `argumentsTruncated: true`. A declaration in the answer stays as the index has it. The
+  tools themselves can repeat an argument without a bound.
 - **Cursors.** List tools return `nextCursor` for paging.
 - **Stable, line-addressable hits.** Every result carries enough path/line/span metadata
   for a follow-up `source_context`.
